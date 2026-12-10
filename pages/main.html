@@ -1,0 +1,192 @@
+<div class="ve">
+  <!-- 保存したことの知らせ（ページの上の真ん中に少し出して、ゆっくり消える。下の操作は邪魔しない） -->
+  <div class="ve-toast" id="ve-toast" role="status" aria-live="polite" hidden></div>
+  <!-- 左: 今の設定（変えたらすぐ保存する。右クリックの「AI 高画質化に送る」はこの設定で一覧に入れる）・動かし方・使っている容量。
+       並びと見た目は video-convert の左の欄に合わせる -->
+  <aside class="ve-side">
+    <h2 class="ve-side__title" data-i18n="videoEnhance.side.title"></h2>
+    <label class="ve-field"><span data-i18n="videoEnhance.side.preset"></span>
+      <select id="ve-preset-select"></select>
+    </label>
+    <div class="ve-side__row">
+      <button type="button" class="ve-btn ve-btn--small" id="ve-preset-save" data-i18n="videoEnhance.side.presetSave"></button>
+      <button type="button" class="ve-btn ve-btn--small" id="ve-preset-delete" data-i18n="videoEnhance.side.presetDelete" disabled></button>
+    </div>
+    <label class="ve-field"><span data-i18n="videoEnhance.side.model1"></span>
+      <select id="ve-set-model1"></select>
+    </label>
+    <label class="ve-field"><span data-i18n="videoEnhance.side.model2"></span>
+      <select id="ve-set-model2"></select>
+      <span class="ve-hint" data-i18n="videoEnhance.side.model2Hint"></span>
+    </label>
+    <label class="ve-field" id="ve-set-weight-wrap" hidden><span id="ve-set-weight-label"></span>
+      <input type="range" id="ve-set-weight" min="5" max="95" step="5" value="50" />
+    </label>
+    <label class="ve-field"><span data-i18n="videoEnhance.side.maxHeight"></span>
+      <select id="ve-set-maxh"></select>
+    </label>
+    <label class="ve-field"><span data-i18n="videoEnhance.side.interp"></span>
+      <select id="ve-set-interp"></select>
+    </label>
+    <div class="ve-side__sub" id="ve-set-interp-box" hidden>
+      <label class="ve-field"><span data-i18n="videoEnhance.side.interpModel"></span>
+        <select id="ve-set-imodel"></select>
+      </label>
+      <label class="ve-field"><span data-i18n="videoEnhance.side.maxFps"></span>
+        <input type="number" class="ve-input" id="ve-set-maxfps" min="1" max="360" step="1" />
+        <span class="ve-hint" data-i18n="videoEnhance.side.maxFpsHint"></span>
+      </label>
+    </div>
+    <p class="ve-hint" data-i18n="videoEnhance.side.note"></p>
+
+    <!-- 動かし方（設定 → Extension の「動かし方」と同じ値）と、選んだものがこの PC で使えるか -->
+    <h2 class="ve-side__title" data-i18n="videoEnhance.side.provider"></h2>
+    <label class="ve-field">
+      <select id="ve-set-provider"></select>
+    </label>
+    <p class="ve-hint" data-i18n="videoEnhance.side.providerHint"></p>
+    <div class="ve-avail" id="ve-avail">
+      <p class="ve-avail__line" id="ve-avail-line"></p>
+      <dl class="ve-kv" id="ve-avail-kv"></dl>
+      <div class="ve-bar" id="ve-avail-bar" hidden><div class="ve-bar__fill" id="ve-avail-fill"></div></div>
+      <button type="button" class="ve-btn ve-btn--small" id="ve-avail-download" hidden></button>
+      <p class="ve-hint" id="ve-avail-note" hidden></p>
+      <!-- ページの iframe からは外のページを開けない。URL を並べると読みにくいので、リンクを押せる README の「ライセンス」へ案内する -->
+    </div>
+
+    <h2 class="ve-side__title" data-i18n="videoEnhance.usage.title"></h2>
+    <dl class="ve-kv" id="ve-usage"></dl>
+    <p class="ve-hint" data-i18n="videoEnhance.usage.hint"></p>
+  </aside>
+
+  <div class="ve-body">
+    <header class="ve-head">
+      <h1 class="ve-title" data-i18n="videoEnhance.main.title"></h1>
+      <p class="ve-lead" data-i18n="videoEnhance.main.lead"></p>
+      <nav class="ve-tabs" role="tablist">
+        <button type="button" class="ve-tab ve-tab--active" role="tab" data-tab="queue"><span data-i18n="videoEnhance.tab.queue"></span> <span class="ve-tab__count" id="ve-count-queue"></span></button>
+        <button type="button" class="ve-tab" role="tab" data-tab="models"><span data-i18n="videoEnhance.tab.models"></span></button>
+      </nav>
+      <!-- 選んだ項目への操作（video-convert と同じく、チェックを付けてから押す） -->
+      <div class="ve-controls" id="ve-controls-queue">
+        <button type="button" class="ve-btn ve-btn--primary" id="ve-bulk-start" data-i18n="videoEnhance.action.start" disabled></button>
+        <button type="button" class="ve-btn" id="ve-bulk-pause" data-i18n="videoEnhance.action.pause" disabled></button>
+        <button type="button" class="ve-btn" id="ve-bulk-resume" data-i18n="videoEnhance.action.resume" disabled></button>
+        <button type="button" class="ve-btn" id="ve-bulk-remake" data-i18n="videoEnhance.action.remake" disabled></button>
+        <span class="ve-sep"></span>
+        <button type="button" class="ve-btn" id="ve-bulk-remove" data-i18n="videoEnhance.action.remove" disabled></button>
+      </div>
+      <div class="ve-status" id="ve-status" aria-live="polite"></div>
+      <!-- TensorRT で動かせず列を止めたとき（起動し直すまで消えない） -->
+      <div class="ve-halt" id="ve-halt" role="alert" hidden></div>
+      <!-- 確認は上のバーの中に置く（バーは固定なので、一覧を下へスクロールしていても見える。video-convert と同じ） -->
+      <div class="ve-confirm" id="ve-confirm" role="alertdialog" hidden>
+        <span id="ve-confirm-text"></span>
+        <button type="button" class="ve-btn ve-btn--danger" id="ve-confirm-ok"></button>
+        <button type="button" class="ve-btn" id="ve-confirm-cancel" data-i18n="videoEnhance.confirm.cancel"></button>
+      </div>
+    </header>
+
+    <!-- 一覧（未開始・待機中・処理中・一時停止・失敗・出来上がり） -->
+    <main class="ve-main" id="ve-pane-queue">
+      <table class="ve-table">
+        <thead>
+          <tr>
+            <th class="ve-col-check"><input type="checkbox" id="ve-check-all" /></th>
+            <th class="ve-col-thumb"></th>
+            <th data-i18n="videoEnhance.col.file"></th>
+            <th data-i18n="videoEnhance.col.settings"></th>
+            <th data-i18n="videoEnhance.col.state"></th>
+            <th class="ve-col-actions"></th>
+          </tr>
+        </thead>
+        <tbody id="ve-rows"></tbody>
+      </table>
+      <p class="ve-empty" id="ve-empty" data-i18n="videoEnhance.queue.empty" hidden></p>
+    </main>
+
+    <!-- モデル -->
+    <main class="ve-main" id="ve-pane-models" hidden>
+      <div class="ve-controls">
+        <button type="button" class="ve-btn" id="ve-model-import" data-i18n="videoEnhance.model.import"></button>
+        <span class="ve-hint" data-i18n="videoEnhance.model.importHint"></span>
+      </div>
+      <table class="ve-table">
+        <thead>
+          <tr>
+            <th data-i18n="videoEnhance.col.model"></th>
+            <th data-i18n="videoEnhance.col.kind"></th>
+            <th data-i18n="videoEnhance.col.license"></th>
+            <th data-i18n="videoEnhance.col.modelState"></th>
+            <th class="ve-col-actions"></th>
+          </tr>
+        </thead>
+        <tbody id="ve-model-rows"></tbody>
+      </table>
+    </main>
+  </div>
+
+  <!-- 見比べ: 元と高画質化したものを左右に並べて同時に再生する -->
+  <div class="ve-overlay" id="ve-compare" hidden>
+    <div class="ve-compare" role="dialog" aria-modal="true">
+      <div class="ve-compare__head">
+        <span id="ve-compare-title"></span>
+        <button type="button" class="ve-btn" id="ve-compare-close" data-i18n="videoEnhance.compare.close"></button>
+      </div>
+      <div class="ve-compare__stage" id="ve-compare-stage">
+        <figure class="ve-compare__side">
+          <figcaption id="ve-compare-left-label"></figcaption>
+          <video id="ve-compare-left" preload="auto" playsinline></video>
+          <p class="ve-compare__error" id="ve-compare-left-error" hidden></p>
+        </figure>
+        <figure class="ve-compare__side">
+          <figcaption id="ve-compare-right-label"></figcaption>
+          <video id="ve-compare-right" preload="auto" playsinline></video>
+          <p class="ve-compare__error" id="ve-compare-right-error" hidden></p>
+        </figure>
+      </div>
+      <div class="ve-compare__controls">
+        <button type="button" class="ve-btn" id="ve-compare-play"></button>
+        <input type="range" id="ve-compare-seek" min="0" max="1000" value="0" step="1" />
+        <span class="ve-compare__time" id="ve-compare-time"></span>
+        <label class="ve-compare__vol"><span data-i18n="videoEnhance.compare.volume"></span>
+          <input type="range" id="ve-compare-volume" min="0" max="100" value="20" step="1" />
+        </label>
+        <button type="button" class="ve-btn" id="ve-compare-full"></button>
+      </div>
+      <div class="ve-compare__actions" id="ve-compare-actions">
+        <button type="button" class="ve-btn ve-btn--primary" id="ve-compare-replace" data-i18n="videoEnhance.action.replace"></button>
+        <button type="button" class="ve-btn" id="ve-compare-saveas" data-i18n="videoEnhance.action.saveAs"></button>
+        <button type="button" class="ve-btn" id="ve-compare-discard" data-i18n="videoEnhance.action.discard"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 別名で保存 -->
+  <div class="ve-overlay" id="ve-saveas" hidden>
+    <div class="ve-dialog" role="dialog" aria-modal="true">
+      <h3 class="ve-dialog__title" data-i18n="videoEnhance.saveAs.title"></h3>
+      <p class="ve-hint" id="ve-saveas-lead"></p>
+      <input type="text" class="ve-input" id="ve-saveas-name" spellcheck="false" />
+      <p class="ve-error" id="ve-saveas-error" hidden></p>
+      <div class="ve-dialog__actions">
+        <button type="button" class="ve-btn ve-btn--primary" id="ve-saveas-ok" data-i18n="videoEnhance.saveAs.ok"></button>
+        <button type="button" class="ve-btn" id="ve-saveas-cancel" data-i18n="videoEnhance.confirm.cancel"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 今の設定をプリセットに保存する -->
+  <div class="ve-overlay" id="ve-preset-dialog" hidden>
+    <div class="ve-dialog" role="dialog" aria-modal="true">
+      <h3 class="ve-dialog__title" data-i18n="videoEnhance.presetDialog.title"></h3>
+      <p class="ve-hint" id="ve-preset-dialog-lead"></p>
+      <input type="text" class="ve-input" id="ve-preset-name" maxlength="60" spellcheck="false" />
+      <p class="ve-error" id="ve-preset-error" hidden></p>
+      <div class="ve-dialog__actions">
+        <button type="button" class="ve-btn ve-btn--primary" id="ve-preset-ok" data-i18n="videoEnhance.presetDialog.ok"></button>
+        <button type="button" class="ve-btn" id="ve-preset-cancel" data-i18n="videoEnhance.confirm.cancel"></button>
+      </div>
+    </div>
+  </div>
+</div>

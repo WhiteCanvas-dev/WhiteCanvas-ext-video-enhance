@@ -1,0 +1,225 @@
+/* video-enhance の専用の画面（sandbox iframe の中。コアのテーマ変数 --skin-* / --wc-color-* が当たっている）。
+   並びと見た目は video-convert の画面に合わせる（左に状態・右に一覧・上のバーは固定） */
+.ve {
+  display: flex;
+  align-items: flex-start;
+  min-height: 100vh;
+  color: var(--skin-text-primary);
+  background: var(--skin-bg-base);
+  font-size: 13px;
+}
+[hidden] { display: none !important; }
+
+/* 左: 今の設定・動かし方・容量。一覧をスクロールしても見えたままにする */
+.ve-side {
+  position: sticky;
+  top: 0;
+  flex: none;
+  width: 240px;
+  height: 100vh;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 14px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--skin-bg-surface);
+  border-right: 1px solid var(--skin-border);
+}
+.ve-side__title { margin: 8px 0 0; font-size: 13px; font-weight: 700; }
+.ve-side__title:first-child { margin-top: 0; }
+.ve-kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0; font-size: 12px; }
+.ve-kv dt { color: var(--skin-text-secondary); white-space: nowrap; }
+.ve-kv dd { margin: 0; word-break: break-all; }
+.ve-hint { margin: 0; color: var(--skin-text-secondary); font-size: 11px; line-height: 1.5; }
+.ve-side .ve-btn--small { align-self: flex-start; }
+.ve-side__row { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 補間を使うときだけ出す欄（補間の下にぶら下げる） */
+.ve-side__sub { display: flex; flex-direction: column; gap: 8px; padding-left: 10px; border-left: 2px solid var(--skin-border); }
+/* 保存したことの知らせ: ページの上の真ん中に出し、少し置いてからゆっくり消す（下の操作のクリックは通す） */
+.ve-toast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  pointer-events: none;
+  max-width: min(560px, 90vw);
+  padding: 7px 16px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--skin-text-primary);
+  background: var(--skin-bg-surface);
+  border: 1px solid var(--wc-color-success);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  opacity: 1;
+}
+.ve-toast--error { border-color: var(--wc-color-danger); color: var(--wc-color-danger); }
+.ve-toast--fade { opacity: 0; transition: opacity 1.5s ease; }
+/* 動かし方が使えるか */
+.ve-avail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--skin-border); border-radius: 6px; }
+.ve-avail__line { margin: 0; font-size: 12px; line-height: 1.5; }
+.ve-avail__line--ok { color: var(--wc-color-success); }
+.ve-avail__line--warn { color: var(--wc-color-warning); }
+.ve-avail__line--error { color: var(--wc-color-danger); }
+.ve-avail .ve-bar { max-width: none; }
+
+.ve-body { flex: 1; min-width: 0; }
+.ve-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 14px 20px 10px;
+  background: var(--skin-bg-surface);
+  border-bottom: 1px solid var(--skin-border);
+}
+.ve-title { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
+.ve-lead { margin: 0 0 10px; color: var(--skin-text-secondary); line-height: 1.5; }
+.ve-tabs { display: flex; gap: 4px; margin: 0; border-bottom: 1px solid var(--skin-border); }
+.ve-tab {
+  padding: 6px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--skin-text-secondary);
+  background: none;
+  cursor: pointer;
+  font: inherit;
+}
+.ve-tab:hover { color: var(--skin-text-primary); }
+.ve-tab--active { color: var(--skin-text-primary); border-bottom-color: var(--skin-accent); font-weight: 600; }
+.ve-tab__count {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 11px;
+  text-align: center;
+  background: var(--skin-border);
+}
+.ve-status { margin-top: 8px; min-height: 18px; color: var(--skin-text-secondary); }
+.ve-status--error { color: var(--wc-color-danger); }
+.ve-halt { margin-top: 8px; padding: 8px 10px; border-radius: 6px; color: var(--wc-color-danger); border: 1px solid var(--wc-color-danger); }
+.ve-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--wc-color-warning);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wc-color-warning) 12%, transparent);
+}
+.ve-confirm span { flex: 1; line-height: 1.5; }
+
+.ve-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--skin-border);
+  border-radius: 5px;
+  color: var(--skin-text-primary);
+  background: var(--skin-bg-base);
+  cursor: pointer;
+  font: inherit;
+}
+.ve-btn:hover:not(:disabled) { border-color: var(--skin-accent); }
+.ve-btn:disabled { opacity: 0.45; cursor: default; }
+.ve-btn--primary { color: #fff; background: var(--skin-accent); border-color: var(--skin-accent); }
+.ve-btn--danger { color: #fff; background: var(--wc-color-danger); border-color: var(--wc-color-danger); }
+.ve-btn--small { padding: 3px 8px; font-size: 12px; }
+
+.ve-main { padding: 8px 16px 24px; }
+.ve-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.ve-main > .ve-controls { margin: 6px 0 10px; }
+.ve-sep { width: 1px; height: 20px; background: var(--skin-border); margin: 0 4px; }
+.ve-table { width: 100%; border-collapse: collapse; }
+.ve-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--skin-text-secondary);
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--skin-border);
+  white-space: nowrap;
+}
+.ve-table td { padding: 8px 6px; border-bottom: 1px solid var(--skin-border); vertical-align: top; line-height: 1.5; }
+/* 行のクリックはチェックの付け外し（video-convert と同じ。ダブルクリックで文字が選ばれないようにする） */
+.ve-row { cursor: pointer; user-select: none; }
+.ve-row:hover td { background: color-mix(in srgb, var(--skin-accent) 6%, transparent); }
+.ve-row--checked td { background: color-mix(in srgb, var(--skin-accent) 14%, transparent); }
+.ve-row--checked:hover td { background: color-mix(in srgb, var(--skin-accent) 18%, transparent); }
+.ve-col-check { width: 24px; }
+.ve-summary { max-width: 260px; word-break: break-word; }
+.ve-col-thumb { width: 72px; }
+.ve-col-thumb img { width: 72px; height: 41px; object-fit: cover; border-radius: 4px; background: var(--skin-bg-surface); display: block; }
+.ve-col-actions { width: 1%; }
+.ve-actions { display: grid; grid-template-columns: repeat(2, auto); gap: 4px; }
+.ve-actions .ve-btn--small { white-space: nowrap; }
+.ve-name { font-weight: 600; word-break: break-all; }
+.ve-muted { color: var(--skin-text-secondary); font-size: 12px; }
+.ve-state { font-weight: 600; }
+.ve-state--done { color: var(--wc-color-success); }
+.ve-state--error { color: var(--wc-color-danger); }
+.ve-state--running, .ve-state--waiting { color: var(--skin-accent); }
+.ve-state--paused { color: var(--wc-color-warning); }
+.ve-state--added { color: var(--skin-text-secondary); }
+.ve-error { color: var(--wc-color-danger); font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 2px 0 0; }
+.ve-warn { color: var(--wc-color-warning); font-size: 12px; margin: 2px 0 0; }
+.ve-bar { height: 4px; border-radius: 2px; background: var(--skin-border); overflow: hidden; margin-top: 4px; max-width: 240px; }
+.ve-bar__fill { height: 100%; background: var(--skin-accent); transition: width 0.3s; }
+.ve-empty { color: var(--skin-text-secondary); text-align: center; padding: 40px 0; line-height: 1.6; }
+
+/* ダイアログ */
+.ve-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+}
+#ve-saveas { z-index: 20; }
+.ve-dialog { width: min(520px, 92vw); max-height: 92vh; overflow-y: auto; box-sizing: border-box; padding: 16px; border-radius: 8px; background: var(--skin-bg-surface); border: 1px solid var(--skin-border); display: flex; flex-direction: column; gap: 10px; }
+.ve-dialog__title { margin: 0; font-size: 14px; }
+.ve-dialog__actions { display: flex; gap: 8px; justify-content: flex-end; }
+.ve-field { display: flex; flex-direction: column; gap: 4px; color: var(--skin-text-secondary); font-size: 12px; }
+.ve-input, .ve-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--skin-text-primary);
+  background: var(--skin-bg-base);
+  border: 1px solid var(--skin-border);
+  border-radius: 4px;
+}
+
+/* 見比べ */
+.ve-compare { width: min(1400px, 96vw); max-height: 96vh; box-sizing: border-box; padding: 12px; border-radius: 8px; background: var(--skin-bg-surface); border: 1px solid var(--skin-border); display: flex; flex-direction: column; gap: 8px; }
+.ve-compare__head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 600; }
+.ve-compare__stage { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
+.ve-compare__side { margin: 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; position: relative; }
+.ve-compare__side figcaption { color: var(--skin-text-secondary); font-size: 12px; }
+/* 2 本は同じ大きさの枠に収める（解像度が違っても、同じ場所を同じ大きさで見比べられるように） */
+.ve-compare__side video { width: 100%; aspect-ratio: 16 / 9; max-height: 70vh; object-fit: contain; background: #000; border-radius: 4px; display: block; }
+.ve-compare__error { margin: 0; color: var(--wc-color-danger); font-size: 12px; white-space: pre-line; }
+.ve-compare__error--info { color: var(--skin-text-secondary); }
+.ve-compare__controls { display: flex; align-items: center; gap: 10px; }
+.ve-compare__controls #ve-compare-seek { flex: 1; }
+.ve-compare__time { font-variant-numeric: tabular-nums; color: var(--skin-text-secondary); white-space: nowrap; }
+.ve-compare__vol { display: inline-flex; align-items: center; gap: 6px; color: var(--skin-text-secondary); font-size: 12px; }
+.ve-compare__vol input { width: 90px; }
+.ve-compare__actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* 見比べの全画面（2 つを並べたまま画面いっぱい。見出しと置き換えのボタンは隠し、再生の操作部だけ残す） */
+.ve-compare:fullscreen , .ve-compare--max  { width: 100vw; max-height: none; height: 100vh; border: 0; border-radius: 0; padding: 8px; background: #000; }
+.ve-compare:fullscreen .ve-compare__head, .ve-compare--max .ve-compare__head, 
+.ve-compare:fullscreen .ve-compare__actions , .ve-compare--max .ve-compare__actions  { display: none; }
+.ve-compare:fullscreen .ve-compare__stage , .ve-compare--max .ve-compare__stage  { flex: 1; gap: 4px; }
+.ve-compare:fullscreen .ve-compare__side figcaption , .ve-compare--max .ve-compare__side figcaption  { color: #ddd; }
+.ve-compare:fullscreen .ve-compare__side video , .ve-compare--max .ve-compare__side video  { flex: 1; height: 0; min-height: 0; aspect-ratio: auto; max-height: none; border-radius: 0; }
+.ve-compare:fullscreen .ve-compare__controls , .ve-compare--max .ve-compare__controls  { color: #ddd; }
+/* 全画面が使えないとき（窓にフォーカスが無いなど）は、ページの中いっぱいに広げる */
+.ve-overlay:has(.ve-compare--max) { padding: 0; }
+.ve-compare--max { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 10; }

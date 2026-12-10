@@ -1,0 +1,57 @@
+[
+  {
+    "id": "realesr-animevideov3",
+    "name": "Real-ESRGAN animevideov3",
+    "kind": "frame",
+    "file": "realesr-animevideov3.onnx",
+    "scale": 4,
+    "frames": 1,
+    "io": "sr-nchw",
+    "fp16": false,
+    "tile": 512,
+    "license": "BSD-3-Clause (Real-ESRGAN / xinntao). ONNX from vs-mlrt (AmusementClub)",
+    "url": "https://github.com/AmusementClub/vs-mlrt/releases/download/model-20211209/RealESRGANv3_v1.7z",
+    "sha256": "ee25320125aac83b5662c770a76d961126fc5e2dc759c461ae67afa33b138ba9",
+    "size": 2306369,
+    "archive": {
+      "format": "7z",
+      "entry": "RealESRGANv2/realesr-animevideov3.onnx",
+      "sha256": "58425bdf2a28df7109aeefdc94d1b7366eac85414f6cd6f2fba41259f9d3307f"
+    }
+  },
+  {
+    "id": "realesr-general-x4v3",
+    "name": "Real-ESRGAN general-x4v3",
+    "kind": "frame",
+    "file": "realesr-general-x4v3.onnx",
+    "scale": 4,
+    "frames": 1,
+    "io": "sr-nchw",
+    "fp16": false,
+    "tile": 512,
+    "license": "BSD-3-Clause (Real-ESRGAN / xinntao). ONNX export by jonathanst29/tinier-upscale-models",
+    "url": "https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/899dc1e4b22bbf1955c2f1739c085edc080cb366/realesr-general-x4v3.onnx",
+    "sha256": "924ebad6532777303582d4ce7811849b88869231a3ae7093e0f21200249df8d5",
+    "size": 4866396
+  },
+  {
+    "id": "rife-v4",
+    "name": "RIFE v4.26",
+    "kind": "interpolate",
+    "file": "rife_v4.26.onnx",
+    "scale": 1,
+    "frames": 2,
+    "io": "rife-v4",
+    "fp16": false,
+    "tile": 0,
+    "license": "MIT (RIFE / hzwer). ONNX from vs-mlrt (AmusementClub)",
+    "url": "https://github.com/AmusementClub/vs-mlrt/releases/download/external-models/rife_v4.26.7z",
+    "sha256": "dfdabd84a2a3db773f87604b8cc255e94a6a72f13550d910ccd3b4ee2606cd4f",
+    "size": 19591599,
+    "archive": {
+      "format": "7z",
+      "entry": "rife_v2/rife_v4.26.onnx",
+      "sha256": "af25762dfec02a4bbb949decea63988b01fa56c46c0ff9dc66ac8e2f12cbb661"
+    }
+  }
+]

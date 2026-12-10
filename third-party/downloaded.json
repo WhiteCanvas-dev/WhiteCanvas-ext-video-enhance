@@ -1,0 +1,65 @@
+[
+  {
+    "name": "ONNX Runtime (DirectML build, onnxruntime.dll)",
+    "version": "1.24.4",
+    "license": "MIT",
+    "url": "https://github.com/microsoft/onnxruntime",
+    "from": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4"
+  },
+  {
+    "name": "DirectML (DirectML.dll)",
+    "version": "1.15.4",
+    "license": "Microsoft DirectML redistributable license (not MIT; see the LICENSE.txt in the NuGet package)",
+    "url": "https://github.com/microsoft/DirectML",
+    "from": "https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4"
+  },
+  {
+    "name": "Real-ESRGAN realesr-animevideov3 (ONNX)",
+    "version": "v0.2.5.0",
+    "license": "BSD-3-Clause",
+    "url": "https://github.com/xinntao/Real-ESRGAN",
+    "from": "https://github.com/AmusementClub/vs-mlrt/releases/download/model-20211209/RealESRGANv3_v1.7z"
+  },
+  {
+    "name": "Real-ESRGAN realesr-general-x4v3 (ONNX)",
+    "version": "v0.2.5.0",
+    "license": "BSD-3-Clause",
+    "url": "https://github.com/xinntao/Real-ESRGAN",
+    "from": "https://huggingface.co/jonathanst29/tinier-upscale-models"
+  },
+  {
+    "name": "RIFE v4.26 (ONNX)",
+    "version": "4.26",
+    "license": "MIT",
+    "url": "https://github.com/hzwer/Practical-RIFE",
+    "from": "https://github.com/AmusementClub/vs-mlrt/releases/download/external-models/rife_v4.26.7z"
+  },
+  {
+    "name": "ONNX Runtime (GPU build: onnxruntime.dll, onnxruntime_providers_shared.dll, onnxruntime_providers_tensorrt.dll, onnxruntime_providers_cuda.dll)",
+    "version": "1.24.4",
+    "license": "MIT",
+    "url": "https://github.com/microsoft/onnxruntime",
+    "from": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-gpu-1.24.4.zip"
+  },
+  {
+    "name": "NVIDIA TensorRT (nvinfer_10.dll, nvonnxparser_10.dll, nvinfer_builder_resource_<sm>_10.dll for the GPU generation)",
+    "version": "10.14.1.48",
+    "license": "NVIDIA TensorRT Software License Agreement (not open source; https://docs.nvidia.com/deeplearning/tensorrt/latest/reference/sla.html). Downloaded only when the user chooses TensorRT (NVIDIA GPUs); not bundled.",
+    "url": "https://developer.nvidia.com/tensorrt",
+    "from": "https://developer.download.nvidia.com/compute/machine-learning/tensorrt/10.14.1/zip/TensorRT-10.14.1.48.Windows.win10.cuda-12.9.zip"
+  },
+  {
+    "name": "NVIDIA CUDA runtime, cuBLAS, cuFFT (cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll, cufft64_11.dll)",
+    "version": "12.8 (cudart 12.8.90, cuBLAS 12.8.4.1, cuFFT 11.3.3.83)",
+    "license": "NVIDIA CUDA Toolkit EULA, redistributable files listed in Attachment A (not open source; https://docs.nvidia.com/cuda/eula/index.html). Downloaded only when the user chooses TensorRT (NVIDIA GPUs); not bundled.",
+    "url": "https://developer.nvidia.com/cuda-toolkit",
+    "from": "https://developer.download.nvidia.com/compute/cuda/redist/ (cuda_cudart / libcublas / libcufft windows-x86_64 archives)"
+  },
+  {
+    "name": "NVIDIA cuDNN (cudnn64_9.dll, cudnn_graph64_9.dll)",
+    "version": "9.8.0.87",
+    "license": "NVIDIA cuDNN Software License Agreement (not open source; https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html). Downloaded only when the user chooses TensorRT (NVIDIA GPUs); not bundled.",
+    "url": "https://developer.nvidia.com/cudnn",
+    "from": "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.8.0.87_cuda12-archive.zip"
+  }
+]

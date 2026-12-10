@@ -1,0 +1,106 @@
+{
+  "id": "video-enhance",
+  "name": "AI 高画質化",
+  "nameKey": "videoEnhance.manifest.name",
+  "description": "動画を AI で高画質にしたコピーを作ります。アニメ・実写向けの拡大とノイズ除去、フレーム補間に対応します。元のファイルは変えません。",
+  "descriptionKey": "videoEnhance.manifest.description",
+  "author": "WhiteCanvas Dev",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.0",
+  "type": "plugin",
+  "runtime": "hybrid",
+  "permissions": [
+    "media:read",
+    "media:replace",
+    "ffmpeg:exec",
+    "thumb:write"
+  ],
+  "entry": "plugins/main.js",
+  "nativeEntry": {
+    "windows": "bin/windows/plugin.exe"
+  },
+  "hooks": [
+    "app-started",
+    "ffmpeg-job-progress",
+    "ffmpeg-job-done",
+    "timer",
+    "video-enhance:send",
+    "video-enhance:send-batch"
+  ],
+  "provides": [
+    "videoEnhance.settings.get",
+    "videoEnhance.settings.save",
+    "videoEnhance.presets.list",
+    "videoEnhance.presets.save",
+    "videoEnhance.presets.remove",
+    "videoEnhance.enqueue",
+    "videoEnhance.queue.list",
+    "videoEnhance.queue.halt",
+    "videoEnhance.queue.pause",
+    "videoEnhance.queue.resume",
+    "videoEnhance.queue.start",
+    "videoEnhance.queue.remove",
+    "videoEnhance.queue.remake",
+    "videoEnhance.preview",
+    "videoEnhance.preview.status",
+    "videoEnhance.replace",
+    "videoEnhance.saveAs",
+    "videoEnhance.discard",
+    "videoEnhance.usage",
+    "videoEnhance.compare",
+    "videoEnhance.compareSrc.start",
+    "videoEnhance.compareSrc.status",
+    "videoEnhance.models.list",
+    "videoEnhance.models.download",
+    "videoEnhance.models.import",
+    "videoEnhance.models.remove",
+    "videoEnhance.runtime.status",
+    "videoEnhance.runtime.download"
+  ],
+  "pages": {
+    "main": {
+      "html": "pages/main.html",
+      "js": "pages/main.js",
+      "css": "pages/main.css"
+    }
+  },
+  "settings": {
+    "provider": {
+      "type": "select",
+      "label": "動かし方",
+      "labelKey": "videoEnhance.settings.provider.label",
+      "description": "「自動」は、NVIDIA の GPU があって TensorRT 一式が入っていれば TensorRT、なければ DirectML で動かします。TensorRT 一式（約 1.3GB）は、ここで TensorRT を選んだあと最初に処理を始めたときか、画面の「NVIDIA 向けの速い動かし方を入れる」を押したときだけ取ってきます。変えたらアプリを起動し直すと効きます。",
+      "descriptionKey": "videoEnhance.settings.provider.description",
+      "options": [
+        {
+          "label": "自動",
+          "labelKey": "videoEnhance.settings.provider.options.auto",
+          "value": "auto"
+        },
+        {
+          "label": "DirectML",
+          "labelKey": "videoEnhance.settings.provider.options.directml",
+          "value": "directml"
+        },
+        {
+          "label": "TensorRT（NVIDIA）",
+          "labelKey": "videoEnhance.settings.provider.options.tensorrt",
+          "value": "tensorrt"
+        }
+      ],
+      "default": "auto"
+    }
+  },
+  "locales": {
+    "ja": "locales/ja.json",
+    "en": "locales/en.json"
+  },
+  "group": "tools",
+  "tags": [
+    "video",
+    "upscale",
+    "ai",
+    "interpolation"
+  ],
+  "icon": "<svg viewBox=\"0 0 24 24\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"3\" y=\"5\" width=\"14\" height=\"14\" rx=\"2\" stroke=\"currentColor\" stroke-width=\"1.5\"/><path d=\"M17 10l4-2.5v9L17 14\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/><path d=\"M10 8.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z\" fill=\"currentColor\"/></svg>"
+}

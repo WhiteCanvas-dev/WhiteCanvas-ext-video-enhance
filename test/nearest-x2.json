@@ -1,0 +1,10 @@
+{
+  "id": "test-nearest-x2",
+  "name": "Test nearest x2 (dev)",
+  "kind": "frame",
+  "io": "builtin-nearest",
+  "scale": 2,
+  "frames": 1,
+  "license": "MIT",
+  "dev": true
+}

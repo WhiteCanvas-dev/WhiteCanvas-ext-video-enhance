@@ -1,0 +1,48 @@
+[package]
+name = "video-enhance"
+version = "0.1.0"
+edition = "2021"
+
+# WhiteCanvas 本体（src-tauri）のワークスペースとは独立したバイナリ。
+# ビルド後の出力（target/release/video-enhance.exe）を ../bin/windows/plugin.exe にコピーする。
+
+[[bin]]
+name = "video-enhance"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 区間のコマを ffmpeg と受け渡す名前付きパイプ（overlapped I/O で取り消せるように）
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  # パイプを今の利用者だけがつなげるようにする（SDDL から DACL を作る）
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  # TensorRT の DLL が実行時に名前で読む DLL（GPU ごとの部品・cuDNN の部品）を runtime-trt/ から探させる
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
+# モデルを取ってくる（wd.tagger と同じ使い方）
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+sha2 = "0.10"
+# vs-mlrt が配る ONNX は 7z でしか手に入らないので、取ってきた 7z から 1 つだけ取り出す
+sevenz-rust2 = "0.21"
+# 推論。ONNX Runtime は `load-dynamic` で実行時に読む（DirectML 版の onnxruntime.dll は 17MB あり、
+# .wce に入れず初回に取ってくる。wd.tagger と同じ版の ort）。`directml` / `tensorrt` は EP の登録の口、`half` は fp16 のモデル用。
+# CUDA の EP（`cuda`）は登録しない: ORT の TensorRT の EP が中で CUDA の EP の DLL を読むので DLL は取ってくるが、
+# 畳み込みを CUDA で動かすには cuDNN の本体（600MB 超）も要る。TensorRT で動かなければその区間を失敗にし、
+# 次の起動から「自動」は DirectML にする（runtime.rs）
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "tensorrt", "half"] }
+half = "2"
+# 出力の大きさに合わせて縮める（Lanczos3。本体の thumb_image と同じ crate）
+fast_image_resize = "5"
+# NuGet のパッケージ（zip）から DLL を 1 つだけ Range で取り出して展開する
+flate2 = "1"
+
+[profile.release]
+opt-level = "s"
+strip = true
