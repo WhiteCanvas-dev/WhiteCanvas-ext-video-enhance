@@ -135,14 +135,42 @@ pub(crate) struct StreamPlan {
     pub radius: usize,
 }
 
+/// 拡大したコマ 1 つ分の、あとで出すもの。前のコマとの間の補間（`between`）は、次のコマの拡大と同時に作る（T366）
+struct Pending {
+    /// 前に出したコマ（番号, 拡大したコマ）と、その間で場面が切り替わったか
+    between: Option<(usize, Arc<RgbFrame>, bool)>,
+    u: Arc<RgbFrame>,
+    /// u そのものを出すか（出す範囲の外 = 補間のためだけに拡大したコマなら出さない）
+    emit_u: bool,
+}
+
+/// `p` の前のコマとの間に入れるコマ（補間か、切り替わりなら前のコマのくり返し）
+fn between_frames(
+    p: &Pending,
+    factor: u32,
+    interp: &mut impl FnMut(&RgbFrame, &RgbFrame, f32) -> Result<RgbFrame, String>,
+) -> Result<Vec<Arc<RgbFrame>>, String> {
+    let Some((i, pu, cut)) = &p.between else { return Ok(Vec::new()) };
+    after_source(*i, true, *cut, factor)
+        .into_iter()
+        .map(|of| match of {
+            OutFrame::Mid(_, t) => Ok(Arc::new(interp(pu, &p.u, t)?)),
+            _ => Ok(pu.clone()),
+        })
+        .collect()
+}
+
 /// 入力を順に受け、窓（半径 `radius`。区間の端は端のコマをくり返す）を `enhance` に渡し、
 /// 出力を `plan_output` と同じ並びで `emit` する。補間は高画質化したコマどうしで行うので、1 コマ先まで拡大しておく。
-/// `next_input` が None を返したら入力の終わり（デコードが告げた数より少なくてもよい = 動画の終わり）
+/// `next_input` が None を返したら入力の終わり（デコードが告げた数より少なくてもよい = 動画の終わり）。
+/// 拡大（`enhance`）と、1 つ前のコマとの補間（`interp`）は別のスレッドで同時に動かす。どちらも GPU を使うが、
+/// 片方が CPU の作業（貼り合わせ・色の変換）をしている間にもう片方が GPU を使えるので、GPU が待たない（T366）。
+/// 出す順は変えない
 pub(crate) fn run_stream(
     p: &StreamPlan,
     mut next_input: impl FnMut() -> Result<Option<RgbFrame>, String>,
     mut enhance: impl FnMut(&[&RgbFrame]) -> Result<RgbFrame, String>,
-    mut interp: impl FnMut(&RgbFrame, &RgbFrame, f32) -> Result<RgbFrame, String>,
+    mut interp: impl FnMut(&RgbFrame, &RgbFrame, f32) -> Result<RgbFrame, String> + Send,
     mut emit: impl FnMut(Arc<RgbFrame>) -> Result<(), String>,
     canceled: impl Fn() -> bool,
 ) -> Result<(), String> {
@@ -157,6 +185,17 @@ pub(crate) fn run_stream(
     let mut next_up = p.skip_head;
     // 出力した最後の Source（番号, 拡大したコマ）。後ろの補間を次のコマの拡大を待って決める
     let mut prev: Option<(usize, Arc<RgbFrame>)> = None;
+    // 拡大は済んだが、まだ出していないもの（間のコマを次の拡大と同時に作る）
+    let mut pending: Option<Pending> = None;
+    let flush = |q: Pending, mids: Vec<Arc<RgbFrame>>, emit: &mut dyn FnMut(Arc<RgbFrame>) -> Result<(), String>| -> Result<(), String> {
+        for m in mids {
+            emit(m)?;
+        }
+        if q.emit_u {
+            emit(q.u)?;
+        }
+        Ok(())
+    };
 
     loop {
         while next_up < up_end && next_up < n_read && (eof || next_up + r < n_read) {
@@ -168,19 +207,33 @@ pub(crate) fn run_stream(
             let window: Vec<&RgbFrame> = (j as isize - r as isize..=(j + r) as isize)
                 .map(|k| &buf[(k.clamp(0, last as isize) as usize) - buf_start])
                 .collect();
-            let u = Arc::new(enhance(&window)?);
-            if let Some((i, pu)) = prev.take() {
-                let cut = is_cut(&buf[i - buf_start], &buf[j - buf_start]);
-                for of in after_source(i, true, cut, p.factor) {
-                    match of {
-                        OutFrame::Mid(_, t) => emit(Arc::new(interp(&pu, &u, t)?))?,
-                        _ => emit(pu.clone())?,
-                    }
+            let cut = prev.as_ref().map(|(i, _)| is_cut(&buf[i - buf_start], &buf[j - buf_start]));
+            let u = match pending.take() {
+                // 前のコマの間のコマを、このコマの拡大と同時に作る
+                Some(q) => {
+                    let factor = p.factor;
+                    let interp = &mut interp;
+                    let (u, mids) = std::thread::scope(|s| {
+                        let h = s.spawn(|| between_frames(&q, factor, interp));
+                        let u = enhance(&window);
+                        (u, h.join().unwrap_or_else(|_| Err("thread_panic: interp".into())))
+                    });
+                    flush(q, mids?, &mut emit)?;
+                    u?
                 }
-            }
+                None => enhance(&window)?,
+            };
+            let u = Arc::new(u);
+            let between = prev.take().map(|(i, pu)| (i, pu, cut.unwrap_or(true)));
             if j < out_end {
-                emit(u.clone())?;
-                prev = Some((j, u));
+                prev = Some((j, u.clone()));
+            }
+            let q = Pending { between, u, emit_u: j < out_end };
+            if p.factor > 1 {
+                pending = Some(q);
+            } else {
+                // 補間しないなら同時に動かすものが無いので、すぐ出す（次の入力を待たずに出す = 今までと同じ）
+                flush(q, Vec::new(), &mut emit)?;
             }
             next_up += 1;
             // 窓と、切り替わりの判定（1 つ前のコマ）に使う分だけ残す
@@ -208,6 +261,10 @@ pub(crate) fn run_stream(
             }
             None => eof = true,
         }
+    }
+    if let Some(q) = pending.take() {
+        let mids = between_frames(&q, p.factor, &mut interp)?;
+        flush(q, mids, &mut emit)?;
     }
     // 入力の最後のコマ（動画の終わり）の後ろは、同じコマをくり返してコマ数を保つ
     if let Some((i, pu)) = prev.take() {
@@ -596,7 +653,8 @@ fn infer_loop(
                 outs.push(if (o.width, o.height) == (out_w, out_h) { o } else { resize_to(&o, out_w, out_h)? });
             }
             match outs.as_slice() {
-                [one] => Ok(one.clone()),
+                // 1 つなら写さずに返す
+                [_] => Ok(outs.pop().ok_or("segment_models")?),
                 [a, b] => mix(a, b, weights[0]),
                 _ => Err("segment_models".into()),
             }
@@ -981,5 +1039,89 @@ mod tests {
         assert!(base(&|v| v["fps"] = json!(0)).unwrap_err().starts_with("segment_fps"));
         assert!(status("nobody").is_err());
         assert_eq!(cancel("nobody")["ok"], false);
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+    use crate::infer::{resize_to, Interpolator, RgbFrame, Upscaler};
+    use crate::{models, runtime};
+    use std::time::Instant;
+
+    /// 区間の流れ（拡大と補間を同時に動かす）を本物のモデルで通し、1 つずつ順に作った場合と同じコマが出るかと、
+    /// 元の 1 コマあたりの時間を見る（T366）。852x480 → 4 倍 → 1918x1080 → RIFE で 2 倍。
+    /// `VE_DATA_DIR`（モデルとランタイムの置き場）・`VE_PROVIDER`（directml / tensorrt）
+    #[test]
+    #[ignore]
+    fn gpu_stream_matches_sequential_480p() {
+        let data = std::env::var_os("VE_DATA_DIR").map(PathBuf::from).expect("VE_DATA_DIR");
+        runtime::set_preference(runtime::Pref::parse(std::env::var("VE_PROVIDER").ok().as_deref()));
+        runtime::ensure_runtime(&data).expect("ランタイム");
+        let desc = |id: &str| models::find(&data, id).expect("記述").0;
+        let (w, h, ow, oh, n) = (852u32, 480u32, 1918u32, 1080u32, 12usize);
+        let mut up = Upscaler::new(&desc("realesr-general-x4v3"), &data, w, h).expect("Upscaler");
+        let mut it = Interpolator::new(&desc("rife-v4"), &data, ow, oh).expect("Interpolator");
+        // 少しずつ動く模様（途中で場面を切り替える）
+        let src: Vec<RgbFrame> = (0..n as u32)
+            .map(|i| {
+                let shift = if i < 7 { i * 3 } else { 200 + i };
+                let mut data = Vec::with_capacity((w * h * 3) as usize);
+                for y in 0..h {
+                    for x in 0..w {
+                        for c in 0..3u32 {
+                            data.push((((x + shift) * 255 / w + y * 128 / h + c * 40 + (x * y) % 7) % 256) as u8);
+                        }
+                    }
+                }
+                RgbFrame { width: w, height: h, data }
+            })
+            .collect();
+        // 準備（エンジンの読み込み）を外す
+        let ua = resize_to(&up.run(&[&src[0]]).unwrap(), ow, oh).unwrap();
+        it.mid(&ua, &ua, 0.5).unwrap();
+
+        // 1 つずつ順に作る（直す前と同じ順）
+        let plan = StreamPlan { frames: n, skip_head: 0, skip_tail: 0, factor: 2, radius: 0 };
+        let mut want: Vec<Arc<RgbFrame>> = Vec::new();
+        let t0 = Instant::now();
+        let ups: Vec<Arc<RgbFrame>> = src.iter().map(|f| Arc::new(resize_to(&up.run(&[f]).unwrap(), ow, oh).unwrap())).collect();
+        for i in 0..n {
+            want.push(ups[i].clone());
+            if i + 1 < n && !is_cut(&src[i], &src[i + 1]) {
+                want.push(Arc::new(it.mid(&ups[i], &ups[i + 1], 0.5).unwrap()));
+            } else {
+                want.push(ups[i].clone());
+            }
+        }
+        let seq = t0.elapsed();
+
+        // 区間の流れで作る
+        let mut got: Vec<Arc<RgbFrame>> = Vec::new();
+        let mut inputs = src.clone().into_iter();
+        let t1 = Instant::now();
+        run_stream(
+            &plan,
+            || Ok(inputs.next()),
+            |win: &[&RgbFrame]| resize_to(&up.run(&[win[0]])?, ow, oh),
+            |a: &RgbFrame, b: &RgbFrame, t: f32| it.mid(a, b, t),
+            |f| {
+                got.push(f);
+                Ok(())
+            },
+            || false,
+        )
+        .unwrap();
+        let par = t1.elapsed();
+        eprintln!(
+            "[stream] 1 つずつ {:?}/コマ ・ 区間の流れ {:?}/コマ（元のコマ {n} 枚・出力 {} 枚）",
+            seq / n as u32,
+            par / n as u32,
+            got.len()
+        );
+        assert_eq!(got.len(), want.len());
+        for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert!(g.data == w.data, "{k} 枚目が違う");
+        }
     }
 }

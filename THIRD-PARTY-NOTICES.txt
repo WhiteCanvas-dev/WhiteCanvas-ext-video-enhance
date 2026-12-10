@@ -3,7 +3,7 @@ video-enhance — Third-party notices
 
 The executable in this extension includes the following third-party Rust crates. Each is under its own license, shown below.
 
-## Rust crates (89)
+## Rust crates (95)
 
 - adler2 2.0.1 — 0BSD OR MIT OR Apache-2.0 — https://github.com/oyvindln/adler2
     license text: [861399f8c21c]
@@ -57,6 +57,15 @@ The executable in this extension includes the following third-party Rust crates.
 - crc32fast 1.5.6 — MIT OR Apache-2.0 — https://github.com/srijs/rust-crc32fast
     license text: [b40930bbcf80]
     license text: [61d383b05b87]
+- crossbeam-deque 0.8.8 — MIT OR Apache-2.0 — https://github.com/crossbeam-rs/crossbeam
+    license text: [a60eea817514]
+    license text: [5734ed989dfc]
+- crossbeam-epoch 0.9.21 — MIT OR Apache-2.0 — https://github.com/crossbeam-rs/crossbeam
+    license text: [a60eea817514]
+    license text: [5734ed989dfc]
+- crossbeam-utils 0.8.23 — MIT OR Apache-2.0 — https://github.com/crossbeam-rs/crossbeam
+    license text: [a60eea817514]
+    license text: [5734ed989dfc]
 - crypto-common 0.1.7 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
     license text: [a9040321c371]
     license text: [3521672491a3]
@@ -72,6 +81,9 @@ The executable in this extension includes the following third-party Rust crates.
 - document-features 0.2.12 — MIT OR Apache-2.0 — https://github.com/slint-ui/document-features
     license text: [074e6e32c86a]
     license text: [aa893340d14b]
+- either 1.19.0 — MIT OR Apache-2.0 — https://github.com/rayon-rs/either
+    license text: [a60eea817514]
+    license text: [7576269ea71f]
 - fast_image_resize 5.5.0 — MIT OR Apache-2.0 — https://github.com/cykooz/fast_image_resize
     license text: [5caa63b85f1c]
     license text: [59c7bec3a007]
@@ -167,6 +179,12 @@ The executable in this extension includes the following third-party Rust crates.
 - rawpointer 0.2.1 — MIT/Apache-2.0 — https://github.com/bluss/rawpointer/
     license text: [a60eea817514]
     license text: [7576269ea71f]
+- rayon 1.12.0 — MIT OR Apache-2.0 — https://github.com/rayon-rs/rayon
+    license text: [a60eea817514]
+    license text: [0621878e61f0]
+- rayon-core 1.13.0 — MIT OR Apache-2.0 — https://github.com/rayon-rs/rayon
+    license text: [a60eea817514]
+    license text: [0621878e61f0]
 - ring 0.17.14 — Apache-2.0 AND ISC — https://github.com/briansmith/ring
     license text: [b3d734001a94]
     license text: [005fc765ddc5]
@@ -1301,7 +1319,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-[a60eea817514] used by: base64 0.23.1, bzip2 0.6.1, cfg-if 1.0.5, flate2 1.1.11, httparse 1.10.1, log 0.4.35, matrixmultiply 0.3.11, ndarray 0.17.2, num-complex 0.4.6, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, percent-encoding 2.3.2, rawpointer 0.2.1, rustls 0.23.48, smallvec 1.16.6
+[a60eea817514] used by: base64 0.23.1, bzip2 0.6.1, cfg-if 1.0.5, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, either 1.19.0, flate2 1.1.11, httparse 1.10.1, log 0.4.35, matrixmultiply 0.3.11, ndarray 0.17.2, num-complex 0.4.6, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, percent-encoding 2.3.2, rawpointer 0.2.1, rayon 1.12.0, rayon-core 1.13.0, rustls 0.23.48, smallvec 1.16.6
 ------------------------------------------------------------------------------
 
                               Apache License
@@ -2066,6 +2084,38 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
+[5734ed989dfc] used by: crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23
+------------------------------------------------------------------------------
+
+The MIT License (MIT)
+
+Copyright (c) 2019 The Crossbeam Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
 [3521672491a3] used by: crypto-common 0.1.7
 ------------------------------------------------------------------------------
 
@@ -2287,6 +2337,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------------------------------------------------------------------------------
+[7576269ea71f] used by: either 1.19.0, rawpointer 0.2.1
+------------------------------------------------------------------------------
+
+Copyright (c) 2015
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 [5caa63b85f1c] used by: fast_image_resize 5.5.0
@@ -4680,10 +4760,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-[7576269ea71f] used by: rawpointer 0.2.1
+[0621878e61f0] used by: rayon 1.12.0, rayon-core 1.13.0
 ------------------------------------------------------------------------------
 
-Copyright (c) 2015
+Copyright (c) 2010 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

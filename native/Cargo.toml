@@ -38,11 +38,16 @@ sevenz-rust2 = "0.21"
 # 次の起動から「自動」は DirectML にする（runtime.rs）
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "tensorrt", "half"] }
 half = "2"
-# 出力の大きさに合わせて縮める（Lanczos3。本体の thumb_image と同じ crate）
+# 出力の大きさに合わせて縮める（Lanczos3。本体の thumb_image と同じ crate）。
+# rayon の機能は付けない: 使わない image crate（AVIF のエンコーダーなど 60 個ほど）まで引き込むため（T366）
 fast_image_resize = "5"
+# 推論のスレッドの CPU の作業（タイルの切り出し・貼り合わせ・色の変換）を行ごとに分けて何コアかで回す（T366）。
+# 1 コアで回すと、その間 GPU が待つ（本番で GPU の使用率が平均 45% だった）
+rayon = "1"
 # NuGet のパッケージ（zip）から DLL を 1 つだけ Range で取り出して展開する
 flate2 = "1"
 
 [profile.release]
-opt-level = "s"
+# 速さを取る（T366）。画素ごとの繰り返しが多く、"s" ではベクトル化されない。浮動小数の計算の順は変わらないので出来上がりは同じ
+opt-level = 3
 strip = true

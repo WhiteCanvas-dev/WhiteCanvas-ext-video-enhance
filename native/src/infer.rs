@@ -6,6 +6,7 @@
 use crate::models::{Io, Kind, ModelDesc};
 use crate::runtime::{self, Provider, TrtProfile};
 use ort::session::Session;
+use rayon::prelude::*;
 use std::path::Path;
 
 /// 1 コマ（RGB24 を詰めたもの。`data.len() == width * height * 3`）
@@ -81,75 +82,147 @@ fn ramp(pos: u32, size: u32, at_start: bool, at_end: bool, feather: f32) -> f32 
     w
 }
 
-/// タイルごとの推論の結果（planar CHW・0〜1・一辺は入力の `scale` 倍）を、重なりをなだらかに混ぜて 1 枚にする
-pub fn blend_tiles(width: u32, height: u32, scale: u32, overlap: u32, parts: &[(Tile, &[f32])]) -> RgbFrame {
-    let (ow, oh) = ((width * scale) as usize, (height * scale) as usize);
-    let n = ow * oh;
-    // 1 枚で全体を覆うなら混ぜずに並べ替えるだけ（タイルに分けないモデル・小さな動画）
-    if let [(t, plane)] = parts {
-        if (t.x, t.y, t.w, t.h) == (0, 0, width, height) && plane.len() >= n * 3 {
-            let mut data = Vec::with_capacity(n * 3);
-            for i in 0..n {
-                data.extend([to_u8(plane[i]), to_u8(plane[n + i]), to_u8(plane[2 * n + i])]);
-            }
-            return RgbFrame { width: width * scale, height: height * scale, data };
+/// タイルの結果を足し込む先（色ごとの面と重みの和。出力の大きさ）。
+/// タイルは来た順に足す。どの画素も前と同じ順に足すので、行を分けて何コアかで回しても結果は同じ（T366）
+pub struct Blend {
+    width: u32,
+    height: u32,
+    scale: u32,
+    feather: f32,
+    acc: [Vec<f32>; 3],
+    wsum: Vec<f32>,
+}
+
+impl Blend {
+    pub fn new(width: u32, height: u32, scale: u32, overlap: u32) -> Self {
+        let mut b = Self { width: 0, height: 0, scale: 0, feather: 1.0, acc: [Vec::new(), Vec::new(), Vec::new()], wsum: Vec::new() };
+        b.prepare(width, height, scale, overlap);
+        b
+    }
+
+    /// 次のコマのために 0 に戻す。大きさが同じなら作業領域を使い回す（毎コマ新しく取ると、
+    /// 4K 相当の 4 面（約 100MB）でページの割り当てが毎回起き、それだけで何十 ms もかかる。T366）
+    pub fn prepare(&mut self, width: u32, height: u32, scale: u32, overlap: u32) {
+        let n = (width * scale) as usize * (height * scale) as usize;
+        (self.width, self.height, self.scale) = (width, height, scale);
+        self.feather = (overlap * scale).max(1) as f32;
+        for v in self.acc.iter_mut().chain(std::iter::once(&mut self.wsum)) {
+            v.resize(n, 0.0);
+            v.par_chunks_mut(1 << 16).for_each(|c| c.fill(0.0));
         }
     }
-    // 色ごとの面で足し込む（1 行ずつの切り出しにして、4K の出力でも速く回す）
-    let mut acc = [vec![0f32; n], vec![0f32; n], vec![0f32; n]];
-    let mut wsum = vec![0f32; n];
-    let feather = (overlap * scale).max(1) as f32;
-    for (t, plane) in parts {
-        let (tw, th) = ((t.w * scale) as usize, (t.h * scale) as usize);
+
+    /// 1 枚のタイルの結果（planar CHW・0〜1・一辺は入力の `scale` 倍）を足す
+    pub fn add(&mut self, t: Tile, plane: &[f32]) {
+        let s = self.scale;
+        let (tw, th) = ((t.w * s) as usize, (t.h * s) as usize);
         let area = tw * th;
         // 形の合わない結果は混ぜない（Upscaler が先に確かめているので、ここに来るのは呼び間違い）
-        if plane.len() < area * 3 || t.x + t.w > width || t.y + t.h > height {
-            continue;
+        if plane.len() < area * 3 || t.x + t.w > self.width || t.y + t.h > self.height {
+            return;
         }
-        let (ox, oy) = ((t.x * scale) as usize, (t.y * scale) as usize);
+        let ow = (self.width * s) as usize;
+        let (ox, oy) = ((t.x * s) as usize, (t.y * s) as usize);
+        let (width, height, feather) = (self.width, self.height, self.feather);
         let wx: Vec<f32> = (0..tw as u32).map(|x| ramp(x, tw as u32, t.x == 0, t.x + t.w == width, feather)).collect();
-        for y in 0..th {
+        let [a0, a1, a2] = &mut self.acc;
+        let rows = a0
+            .par_chunks_mut(ow)
+            .zip(a1.par_chunks_mut(ow))
+            .zip(a2.par_chunks_mut(ow))
+            .zip(self.wsum.par_chunks_mut(ow))
+            .skip(oy)
+            .take(th)
+            .enumerate();
+        rows.for_each(|(y, (((r0, r1), r2), rw))| {
             let wy = ramp(y as u32, th as u32, t.y == 0, t.y + t.h == height, feather);
-            let d0 = (oy + y) * ow + ox;
-            for (ws, &wxv) in wsum[d0..d0 + tw].iter_mut().zip(&wx) {
+            for (ws, &wxv) in rw[ox..ox + tw].iter_mut().zip(&wx) {
                 *ws += wxv * wy;
             }
-            for (c, acc_c) in acc.iter_mut().enumerate() {
+            for (c, row) in [r0, r1, r2].into_iter().enumerate() {
                 let src = &plane[c * area + y * tw..c * area + y * tw + tw];
-                for ((a, &v), &wxv) in acc_c[d0..d0 + tw].iter_mut().zip(src).zip(&wx) {
+                for ((a, &v), &wxv) in row[ox..ox + tw].iter_mut().zip(src).zip(&wx) {
                     *a += v * wxv * wy;
                 }
             }
+        });
+    }
+
+    /// 重みで割って RGB24 にする
+    pub fn finish(&self) -> RgbFrame {
+        let (ow, oh) = (self.width * self.scale, self.height * self.scale);
+        let w = ow as usize;
+        let mut data = vec![0u8; w * oh as usize * 3];
+        let [a0, a1, a2] = &self.acc;
+        data.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+            let base = y * w;
+            for x in 0..w {
+                let i = base + x;
+                let ws = self.wsum[i];
+                let inv = if ws > 0.0 { 1.0 / ws } else { 0.0 };
+                row[x * 3] = to_u8(a0[i] * inv);
+                row[x * 3 + 1] = to_u8(a1[i] * inv);
+                row[x * 3 + 2] = to_u8(a2[i] * inv);
+            }
+        });
+        RgbFrame { width: ow, height: oh, data }
+    }
+}
+
+/// planar（CHW・0〜1）の `width` × `height` の面（行の幅は `stride`）を RGB24 にする
+fn planar_to_rgb(plane: &[f32], width: u32, height: u32, stride: usize) -> RgbFrame {
+    let (w, h) = (width as usize, height as usize);
+    let area = stride * h;
+    let mut data = vec![0u8; w * h * 3];
+    data.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            for c in 0..3 {
+                row[x * 3 + c] = to_u8(plane[c * area + y * stride + x]);
+            }
+        }
+    });
+    RgbFrame { width, height, data }
+}
+
+/// タイルごとの推論の結果（planar CHW・0〜1・一辺は入力の `scale` 倍）を、重なりをなだらかに混ぜて 1 枚にする（試験用。本番は `Blend` に直に足す）
+#[cfg(test)]
+pub fn blend_tiles(width: u32, height: u32, scale: u32, overlap: u32, parts: &[(Tile, &[f32])]) -> RgbFrame {
+    let (ow, oh) = ((width * scale) as usize, (height * scale) as usize);
+    // 1 枚で全体を覆うなら混ぜずに並べ替えるだけ（タイルに分けないモデル・小さな動画）
+    if let [(t, plane)] = parts {
+        if (t.x, t.y, t.w, t.h) == (0, 0, width, height) && plane.len() >= ow * oh * 3 {
+            return planar_to_rgb(plane, width * scale, height * scale, ow);
         }
     }
-    let mut data = Vec::with_capacity(n * 3);
-    for i in 0..n {
-        let w = wsum[i];
-        let inv = if w > 0.0 { 1.0 / w } else { 0.0 };
-        data.extend([to_u8(acc[0][i] * inv), to_u8(acc[1][i] * inv), to_u8(acc[2][i] * inv)]);
+    let mut b = Blend::new(width, height, scale, overlap);
+    for (t, plane) in parts {
+        b.add(*t, plane);
     }
-    RgbFrame { width: width * scale, height: height * scale, data }
+    b.finish()
 }
 
 fn to_u8(v: f32) -> u8 {
     (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// 矩形の部分を planar（CHW・0〜1）で `out` の後ろに足す
+/// 矩形の部分を planar（CHW・0〜1）で `out` の後ろに足す（行ごとに何コアかで埋める）
 fn push_planar(f: &RgbFrame, t: Tile, out: &mut Vec<f32>) {
-    for c in 0..3usize {
-        for y in t.y..t.y + t.h {
-            let row = (y * f.width) as usize;
-            for x in t.x..t.x + t.w {
-                out.push(f.data[(row + x as usize) * 3 + c] as f32 / 255.0);
-            }
+    let (tw, th) = (t.w as usize, t.h as usize);
+    let start = out.len();
+    out.resize(start + 3 * tw * th, 0.0);
+    let fw = f.width as usize;
+    out[start..].par_chunks_mut(tw).enumerate().for_each(|(i, row)| {
+        let (c, y) = (i / th, t.y as usize + i % th);
+        let base = y * fw + t.x as usize;
+        for (x, d) in row.iter_mut().enumerate() {
+            *d = f.data[(base + x) * 3 + c] as f32 / 255.0;
         }
-    }
+    });
 }
 
 /// 出力の大きさに合わせて縮める・広げる（Lanczos3）
 pub fn resize_to(frame: &RgbFrame, width: u32, height: u32) -> Result<RgbFrame, String> {
-    use fast_image_resize::{images::Image, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+    use fast_image_resize::{images::{Image, ImageRef}, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
     frame.check()?;
     if width == 0 || height == 0 {
         return Err(format!("resize_invalid: {width}x{height}"));
@@ -157,7 +230,8 @@ pub fn resize_to(frame: &RgbFrame, width: u32, height: u32) -> Result<RgbFrame, 
     if (frame.width, frame.height) == (width, height) {
         return Ok(frame.clone());
     }
-    let src = Image::from_vec_u8(frame.width, frame.height, frame.data.clone(), PixelType::U8x3).map_err(|e| format!("resize: {e}"))?;
+    // 元のコマは写さずにそのまま読む
+    let src = ImageRef::new(frame.width, frame.height, &frame.data, PixelType::U8x3).map_err(|e| format!("resize: {e}"))?;
     let mut dst = Image::new(width, height, PixelType::U8x3);
     Resizer::new()
         .resize(&src, &mut dst, &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3)))
@@ -173,7 +247,7 @@ pub fn mix(a: &RgbFrame, b: &RgbFrame, wa: f32) -> Result<RgbFrame, String> {
         return Err(format!("mix_size_mismatch: {}x{} / {}x{}", a.width, a.height, b.width, b.height));
     }
     let wa = wa.clamp(0.0, 1.0);
-    let data = a.data.iter().zip(&b.data).map(|(&x, &y)| (x as f32 * wa + y as f32 * (1.0 - wa)).round().clamp(0.0, 255.0) as u8).collect();
+    let data = a.data.par_iter().zip(&b.data).map(|(&x, &y)| (x as f32 * wa + y as f32 * (1.0 - wa)).round().clamp(0.0, 255.0) as u8).collect();
     Ok(RgbFrame { width: a.width, height: a.height, data })
 }
 
@@ -235,6 +309,8 @@ struct OnnxModel {
     input: String,
     output: String,
     fp16: bool,
+    /// fp16 のモデルに渡す入力の領域（コマごとに取り直さない。T366）
+    in16: Vec<half::f16>,
     provider: Provider,
     /// TensorRT で最初の 1 回を通すまで持つ（trying の印・組み立て中の数え。ORT はエンジンを最初の 1 回で組むことがある）
     pending: Option<runtime::TrtPending>,
@@ -251,12 +327,13 @@ impl OnnxModel {
         let (session, provider, pending) = runtime::create_session(data_dir, &path, &trt_profile(desc, w, h))?;
         let input = session.inputs().first().ok_or("model_invalid: 入力が無い")?.name().to_string();
         let output = session.outputs().first().ok_or("model_invalid: 出力が無い")?.name().to_string();
-        Ok(Self { session, input, output, fp16: desc.fp16, provider, pending, data_dir: data_dir.to_path_buf() })
+        Ok(Self { session, input, output, fp16: desc.fp16, in16: Vec::new(), provider, pending, data_dir: data_dir.to_path_buf() })
     }
 
-    /// 1 回通して (出力の形, 値 f32)。TensorRT の最初の 1 回が通らなければ TensorRT の失敗にする（CPU には落とさない）
-    fn run(&mut self, shape: Vec<i64>, data: Vec<f32>) -> Result<(Vec<i64>, Vec<f32>), String> {
-        let r = self.run_once(shape, data);
+    /// 1 回通し、出力（形, 値 f32）を `f` に渡す。出力を写さずに読めるので、大きな出力で速い（T366）。
+    /// TensorRT の最初の 1 回が通らなければ TensorRT の失敗にする（CPU には落とさない）。`f` が返したエラーは TensorRT の失敗とは見なさない
+    fn run_with<R>(&mut self, shape: Vec<i64>, data: &[f32], f: impl FnOnce(&[i64], &[f32]) -> Result<R, String>) -> Result<R, String> {
+        let r = self.run_once(shape, data, f);
         if let Some(p) = self.pending.take() {
             match &r {
                 Ok(_) => p.succeeded(&self.data_dir),
@@ -266,28 +343,32 @@ impl OnnxModel {
                 }
             }
         }
-        r
+        r?
     }
 
-    fn run_once(&mut self, shape: Vec<i64>, data: Vec<f32>) -> Result<(Vec<i64>, Vec<f32>), String> {
+    /// 外の Result は ORT のエラー、中は `f` のエラー
+    fn run_once<R>(&mut self, shape: Vec<i64>, data: &[f32], f: impl FnOnce(&[i64], &[f32]) -> Result<R, String>) -> Result<Result<R, String>, String> {
+        // 入力は写さずに借りて渡す（呼ぶ側が領域を使い回せる。T366）
         if self.fp16 {
-            let data: Vec<half::f16> = data.into_iter().map(half::f16::from_f32).collect();
-            let t = ort::value::Tensor::<half::f16>::from_array((shape, data)).map_err(|e| format!("tensor: {e}"))?;
+            self.in16.resize(data.len(), half::f16::ZERO);
+            self.in16.par_iter_mut().zip(data.par_iter()).for_each(|(d, &v)| *d = half::f16::from_f32(v));
+            let t = ort::value::TensorRef::<half::f16>::from_array_view((shape, &self.in16[..])).map_err(|e| format!("tensor: {e}"))?;
             let outs = self.session.run(ort::inputs![self.input.as_str() => t]).map_err(|e| format!("run: {e}"))?;
             let (s, v) = outs[self.output.as_str()].try_extract_tensor::<half::f16>().map_err(|e| format!("output: {e}"))?;
-            Ok((s.to_vec(), v.iter().map(|x| x.to_f32()).collect()))
+            let v: Vec<f32> = v.par_iter().map(|x| x.to_f32()).collect();
+            Ok(f(s, &v))
         } else {
-            let t = ort::value::Tensor::<f32>::from_array((shape, data)).map_err(|e| format!("tensor: {e}"))?;
+            let t = ort::value::TensorRef::<f32>::from_array_view((shape, data)).map_err(|e| format!("tensor: {e}"))?;
             let outs = self.session.run(ort::inputs![self.input.as_str() => t]).map_err(|e| format!("run: {e}"))?;
             let (s, v) = outs[self.output.as_str()].try_extract_tensor::<f32>().map_err(|e| format!("output: {e}"))?;
-            Ok((s.to_vec(), v.to_vec()))
+            Ok(f(s, v))
         }
     }
 }
 
 enum Backend {
     Nearest,
-    Onnx(OnnxModel),
+    Onnx(Box<OnnxModel>),
 }
 
 /// 1 コマ（`frame`）か、前後のコマの窓（`video`）から、真ん中のコマを `scale` 倍にする
@@ -298,6 +379,9 @@ pub struct Upscaler {
     frames: u32,
     tile: u32,
     backend: Backend,
+    /// コマごとに取り直さない作業領域（T366）
+    input: Vec<f32>,
+    blend: Option<Blend>,
 }
 
 impl Upscaler {
@@ -310,10 +394,10 @@ impl Upscaler {
         let backend = match desc.io {
             // ORT を使わない（GPU もダウンロードも要らないので、回帰と区間の流れの確認に使う）
             Io::BuiltinNearest => Backend::Nearest,
-            _ => Backend::Onnx(OnnxModel::load(desc, data_dir, w, h)?),
+            _ => Backend::Onnx(Box::new(OnnxModel::load(desc, data_dir, w, h)?)),
         };
         let frames = if desc.kind == Kind::Frame { 1 } else { desc.frames.max(1) };
-        Ok(Self { kind: desc.kind, io: desc.io, scale: desc.scale, frames, tile: desc.tile, backend })
+        Ok(Self { kind: desc.kind, io: desc.io, scale: desc.scale, frames, tile: desc.tile, backend, input: Vec::new(), blend: None })
     }
 
     /// 使っているプロバイダー（`builtin-nearest` は None）
@@ -347,41 +431,62 @@ impl Upscaler {
             Backend::Onnx(m) => m,
         };
         let ts = tiles(w, h, self.tile, OVERLAP);
-        let mut parts: Vec<(Tile, Vec<f32>)> = Vec::with_capacity(ts.len());
+        // 1 枚で全体を覆うなら混ぜずに並べ替えるだけ（タイルに分けないモデル・小さな動画）
+        let whole = matches!(ts.as_slice(), [t] if (t.x, t.y, t.w, t.h) == (0, 0, w, h));
+        let mut blend = if whole {
+            None
+        } else {
+            let b = self.blend.get_or_insert_with(|| Blend::new(w, h, s, OVERLAP));
+            b.prepare(w, h, s, OVERLAP);
+            Some(b)
+        };
+        let mut single: Option<RgbFrame> = None;
+        let input = &mut self.input;
         for t in ts {
-            let mut input = Vec::with_capacity((t.w * t.h * 3) as usize * frames.len());
+            input.clear();
             let shape: Vec<i64> = match (self.kind, self.io) {
                 (Kind::Video, Io::VsrNtchw) => {
                     for f in frames {
-                        push_planar(f, t, &mut input);
+                        push_planar(f, t, input);
                     }
                     vec![1, frames.len() as i64, 3, t.h as i64, t.w as i64]
                 }
                 _ => {
-                    push_planar(center, t, &mut input);
+                    push_planar(center, t, input);
                     vec![1, 3, t.h as i64, t.w as i64]
                 }
             };
-            let (oshape, mut out) = model.run(shape, input)?;
             let (eh, ew) = ((t.h * s) as i64, (t.w * s) as i64);
-            let n = oshape.len();
-            if n < 4 || oshape[n - 1] != ew || oshape[n - 2] != eh || oshape[n - 3] != 3 {
-                return Err(format!("model_output_shape: {oshape:?}（{ew}x{eh}x3 のはず）"));
-            }
-            let plane = (3 * eh * ew) as usize;
-            // 窓の全部を返す VSR のモデルなら真ん中のコマを取る
-            if n == 5 && oshape[1] > 1 {
-                let mid = (oshape[1] / 2) as usize;
-                out = out.get(mid * plane..(mid + 1) * plane).ok_or("model_output_short")?.to_vec();
-            }
-            if out.len() < plane {
-                return Err("model_output_short".into());
-            }
-            out.truncate(plane);
-            parts.push((t, out));
+            // 出力は写さずに、そのまま貼り合わせ（足し込み）に渡す
+            model.run_with(shape, input, |oshape, out| {
+                let n = oshape.len();
+                if n < 4 || oshape[n - 1] != ew || oshape[n - 2] != eh || oshape[n - 3] != 3 {
+                    return Err(format!("model_output_shape: {oshape:?}（{ew}x{eh}x3 のはず）"));
+                }
+                let plane = (3 * eh * ew) as usize;
+                // 窓の全部を返す VSR のモデルなら真ん中のコマを取る
+                let out = if n == 5 && oshape[1] > 1 {
+                    let mid = (oshape[1] / 2) as usize;
+                    out.get(mid * plane..(mid + 1) * plane).ok_or("model_output_short")?
+                } else {
+                    out
+                };
+                if out.len() < plane {
+                    return Err("model_output_short".into());
+                }
+                let out = &out[..plane];
+                match blend.as_mut() {
+                    Some(b) => b.add(t, out),
+                    None => single = Some(planar_to_rgb(out, ew as u32, eh as u32, ew as usize)),
+                }
+                Ok(())
+            })?;
         }
-        let refs: Vec<(Tile, &[f32])> = parts.iter().map(|(t, p)| (*t, p.as_slice())).collect();
-        Ok(blend_tiles(w, h, s, OVERLAP, &refs))
+        match (blend, single) {
+            (Some(b), _) => Ok(b.finish()),
+            (None, Some(f)) => Ok(f),
+            (None, None) => Err("model_output_short".into()),
+        }
     }
 }
 
@@ -404,6 +509,8 @@ const RIFE_MULTIPLE: u32 = 1;
 /// 2 コマの間のコマを作る
 pub struct Interpolator {
     model: OnnxModel,
+    /// コマごとに取り直さない入力の領域（T366）
+    input: Vec<f32>,
 }
 
 impl Interpolator {
@@ -412,7 +519,7 @@ impl Interpolator {
         if desc.kind != Kind::Interpolate || desc.io != Io::RifeV4 {
             return Err(format!("model_not_interpolator: {}", desc.id));
         }
-        Ok(Self { model: OnnxModel::load(desc, data_dir, w, h)? })
+        Ok(Self { model: OnnxModel::load(desc, data_dir, w, h)?, input: Vec::new() })
     }
 
     pub fn provider(&self) -> Provider {
@@ -431,38 +538,39 @@ impl Interpolator {
         let ph = h.div_ceil(RIFE_MULTIPLE) * RIFE_MULTIPLE;
         let area = (pw * ph) as usize;
         // 7 チャンネル = a の RGB・b の RGB・全画素が t の面（vs-mlrt の RIFEMerge と同じ並び）
-        let mut input = Vec::with_capacity(area * 7);
+        let input = &mut self.input;
+        input.clear();
         for f in [a, b] {
-            push_padded(f, pw, ph, &mut input);
+            push_padded(f, pw, ph, input);
         }
-        input.extend(std::iter::repeat_n(t.clamp(0.0, 1.0), area));
-        let (oshape, out) = self.model.run(vec![1, 7, ph as i64, pw as i64], input)?;
-        if oshape.len() != 4 || oshape[1] != 3 || oshape[2] != ph as i64 || oshape[3] != pw as i64 {
-            return Err(format!("model_output_shape: {oshape:?}"));
-        }
-        let mut data = Vec::with_capacity((w * h * 3) as usize);
-        for y in 0..h as usize {
-            for x in 0..w as usize {
-                for c in 0..3 {
-                    data.push(to_u8(out[c * area + y * pw as usize + x]));
-                }
+        input.resize(area * 7, t.clamp(0.0, 1.0));
+        // 出力は写さずに、そのまま RGB24 に並べ替える
+        self.model.run_with(vec![1, 7, ph as i64, pw as i64], &self.input, |oshape, out| {
+            if oshape.len() != 4 || oshape[1] != 3 || oshape[2] != ph as i64 || oshape[3] != pw as i64 {
+                return Err(format!("model_output_shape: {oshape:?}"));
             }
-        }
-        Ok(RgbFrame { width: w, height: h, data })
+            if out.len() < area * 3 {
+                return Err("model_output_short".into());
+            }
+            Ok(planar_to_rgb(out, w, h, pw as usize))
+        })
     }
 }
 
 /// planar で足す。足りない右・下は端の画素をくり返す（0 で埋めると動きの推定が端で崩れる）
 fn push_padded(f: &RgbFrame, pw: u32, ph: u32, out: &mut Vec<f32>) {
-    for c in 0..3usize {
-        for y in 0..ph {
-            let sy = y.min(f.height - 1);
-            for x in 0..pw {
-                let sx = x.min(f.width - 1);
-                out.push(f.data[((sy * f.width + sx) as usize) * 3 + c] as f32 / 255.0);
-            }
+    let (pw, ph) = (pw as usize, ph as usize);
+    let start = out.len();
+    out.resize(start + 3 * pw * ph, 0.0);
+    let (fw, fh) = (f.width as usize, f.height as usize);
+    out[start..].par_chunks_mut(pw).enumerate().for_each(|(i, row)| {
+        let (c, y) = (i / ph, i % ph);
+        let sy = y.min(fh - 1);
+        for (x, d) in row.iter_mut().enumerate() {
+            let sx = x.min(fw - 1);
+            *d = f.data[(sy * fw + sx) * 3 + c] as f32 / 255.0;
         }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -711,6 +819,93 @@ mod tests {
         }
     }
 
+    /// 出来上がりの指紋（T366: 速くする直しの前後で画素が変わらないことを見る）。
+    /// 実写のプリセットの流れ（852x480 → 4 倍 → 1918x1080 → RIFE）と、アニメ（animevideov3）・タイルを使わない大きさを通し、
+    /// 出たコマの FNV-1a を出す。`VE_GOLDEN` に前の値を入れると比べる
+    #[test]
+    #[ignore]
+    fn gpu_golden_outputs() {
+        fn fnv(acc: &mut u64, d: &[u8]) {
+            for &b in d {
+                *acc ^= b as u64;
+                *acc = acc.wrapping_mul(0x100000001b3);
+            }
+        }
+        // 細かい模様（推論がタイルの端で崩れれば指紋が変わる）
+        fn noise(w: u32, h: u32, seed: u32) -> RgbFrame {
+            let mut s = seed.wrapping_mul(2654435761).max(1);
+            let mut data = Vec::with_capacity((w * h * 3) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    for c in 0..3u32 {
+                        s ^= s << 13;
+                        s ^= s >> 17;
+                        s ^= s << 5;
+                        let base = ((x * 255 / w) + (y * 128 / h) + c * 40) % 256;
+                        data.push(((base + (s % 48)) % 256) as u8);
+                    }
+                }
+            }
+            RgbFrame { width: w, height: h, data }
+        }
+        let data = gpu_data_dir();
+        let mut acc = 0xcbf29ce484222325u64;
+        let (w, h, ow, oh) = (852u32, 480u32, 1918u32, 1080u32);
+        let mut up = Upscaler::new(&model_ready(&data, "realesr-general-x4v3"), &data, w, h).expect("Upscaler");
+        let mut it = Interpolator::new(&model_ready(&data, "rife-v4"), &data, ow, oh).expect("Interpolator");
+        let srcs = [noise(w, h, 1), noise(w, h, 2), gradient(w, h, 3)];
+        let ups: Vec<RgbFrame> = srcs.iter().map(|s| resize_to(&up.run(&[s]).unwrap(), ow, oh).unwrap()).collect();
+        for u in &ups {
+            fnv(&mut acc, &u.data);
+        }
+        for p in ups.windows(2) {
+            fnv(&mut acc, &it.mid(&p[0], &p[1], 0.5).unwrap().data);
+        }
+        // アニメのモデル・小さな動画（タイル 1 枚で全体を覆う道）
+        let mut an = Upscaler::new(&model_ready(&data, "realesr-animevideov3"), &data, 320, 240).expect("Upscaler");
+        let small = noise(320, 240, 9);
+        fnv(&mut acc, &an.run(&[&small]).unwrap().data);
+        // ノイズ除去「中」の混ぜ方
+        fnv(&mut acc, &mix(&ups[0], &ups[1], 0.3).unwrap().data);
+        eprintln!("[golden] {acc:016x}");
+        if let Ok(want) = std::env::var("VE_GOLDEN") {
+            assert_eq!(format!("{acc:016x}"), want, "出来上がりが前と違う");
+        }
+    }
+
+    /// 推論のスレッドが元の 1 コマ（出力 2 コマ）にどこで時間を使っているか（T366）。
+    /// 852x480 → 4 倍（タイル 512）→ 1918x1080 に縮める → RIFE で 2 倍、という実写のプリセットの流れ。
+    /// 直す前（opt-level "s"・1 コア）は 234ms（CPU の作業が約 7 割。貼り合わせだけで 100ms）
+    #[test]
+    #[ignore]
+    fn gpu_profile_stages_480p() {
+        use std::time::{Duration, Instant};
+        let data = gpu_data_dir();
+        let (w, h, ow, oh) = (852u32, 480u32, 1918u32, 1080u32);
+        let mut up = Upscaler::new(&model_ready(&data, "realesr-general-x4v3"), &data, w, h).expect("Upscaler");
+        let mut it = Interpolator::new(&model_ready(&data, "rife-v4"), &data, ow, oh).expect("Interpolator");
+        let (a, b) = (gradient(w, h, 0), gradient(w, h, 6));
+        let ub = resize_to(&up.run(&[&b]).unwrap(), ow, oh).unwrap();
+        it.mid(&ub, &ub, 0.5).unwrap();
+        let n = 10u32;
+        let mut t = [Duration::ZERO; 3];
+        for _ in 0..n {
+            let s0 = Instant::now();
+            let big = up.run(&[&a]).unwrap();
+            t[0] += s0.elapsed();
+            let s1 = Instant::now();
+            let small = resize_to(&big, ow, oh).unwrap();
+            t[1] += s1.elapsed();
+            let s2 = Instant::now();
+            it.mid(&small, &ub, 0.5).unwrap();
+            t[2] += s2.elapsed();
+        }
+        for (name, d) in ["拡大（切り出し・推論・貼り合わせ）", "縮小", "補間（入力・推論・出力）"].iter().zip(t) {
+            eprintln!("[stage] {name}: {:?}", d / n);
+        }
+        eprintln!("[stage] 合計（元の 1 コマ = 出力 2 コマ）: {:?}", t.iter().sum::<Duration>() / n);
+    }
+
     /// 1 回目（セッションの準備を含む）を除いた n 回の平均
     fn per_frame(n: u32, mut f: impl FnMut()) -> std::time::Duration {
         f();
@@ -756,6 +951,50 @@ mod tests {
                 it.mid(&a, &b, 0.5).expect("mid");
             });
             eprintln!("[bench] rife-v4 {w}x{h} provider={:?} {per:?}/frame", it.provider());
+        }
+    }
+}
+
+#[cfg(test)]
+mod cpu_bench {
+    use super::*;
+    use std::time::Instant;
+
+    /// GPU を使わずに、拡大のあとの CPU の作業だけを測る（T366）
+    #[test]
+    #[ignore]
+    fn cpu_blend_852x480() {
+        let (w, h, s) = (852u32, 480u32, 4u32);
+        let ts = tiles(w, h, 512, OVERLAP);
+        let planes: Vec<Vec<f32>> = ts.iter().map(|t| vec![0.5f32; (t.w * s * t.h * s * 3) as usize]).collect();
+        let src = RgbFrame { width: w, height: h, data: vec![128; (w * h * 3) as usize] };
+        let mut b = Blend::new(w, h, s, OVERLAP);
+        for _ in 0..3 {
+            let t0 = Instant::now();
+            b.prepare(w, h, s, OVERLAP);
+            let t1 = Instant::now();
+            for (t, p) in ts.iter().zip(&planes) {
+                b.add(*t, p);
+            }
+            let t2 = Instant::now();
+            let f = b.finish();
+            let t3 = Instant::now();
+            let mut input = Vec::new();
+            for t in &ts {
+                input.clear();
+                push_planar(&src, *t, &mut input);
+            }
+            let t4 = Instant::now();
+            let small = resize_to(&f, 1918, 1080).unwrap();
+            let t5 = Instant::now();
+            let mut pad = Vec::new();
+            push_padded(&small, 1918, 1080, &mut pad);
+            push_padded(&small, 1918, 1080, &mut pad);
+            let t6 = Instant::now();
+            eprintln!(
+                "[cpu] prepare {:?} / add {:?} / finish {:?} / 切り出し {:?} / 縮小 {:?} / RIFE の入力 {:?}",
+                t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5
+            );
         }
     }
 }
