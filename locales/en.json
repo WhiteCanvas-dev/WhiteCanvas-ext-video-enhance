@@ -183,7 +183,7 @@
   "videoEnhance.side.none": "None",
   "videoEnhance.side.weight": "Ratio: {a} {pa}% / {b} {pb}%",
   "videoEnhance.side.notDownloaded": "not downloaded (fetched on first use)",
-  "videoEnhance.side.maxHeight": "Max output height",
+  "videoEnhance.side.maxHeight": "Max output resolution (short side)",
   "videoEnhance.side.interp": "Frame interpolation",
   "videoEnhance.side.interpOff": "Off",
   "videoEnhance.side.interpFactor": "×{factor}",

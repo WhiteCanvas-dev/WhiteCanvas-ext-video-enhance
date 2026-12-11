@@ -358,9 +358,21 @@ function probeInfo(json, extra) {
       needs = 'end';
     }
   }
+  var width = Number(v.width) || 0;
+  var height = Number(v.height) || 0;
+  var sar = parseSar(v.sample_aspect_ratio);
+  // 回転の情報（縦向きで撮ったスマホの動画など）。ffmpeg はデコードのときに向きを直す（640x360・90 度なら 360x640 のコマが来る）ので、
+  // 大きさも直した向きで持つ。持たないと Native が届いたコマを違う大きさで読み、絵が崩れる。向きを変えると画素の縦横比も逆になる（T370）
+  if (quarterTurn(v)) {
+    var t = width; width = height; height = t;
+    sar = sar === 1 ? 1 : 1 / sar;
+  }
   return {
-    width: Number(v.width) || 0,
-    height: Number(v.height) || 0,
+    width: width,
+    height: height,
+    // 画素の縦横比（SAR。横 / 縦）。正方形でない（DVD 由来など。720x480 を 16:9 で表示する）ときは、表示上の幅で拡大する（T370）
+    sar: sar,
+    displayWidth: sar === 1 ? width : even(width * sar),
     fps: fps,
     rate: rate,
     frames: frames,
@@ -376,6 +388,27 @@ function probeInfo(json, extra) {
     tailFrom: Math.max(0, (Number(fmt.duration) || 0) + (Number(fmt.start_time) || 0) - 30),
     audioCodec: a ? (a.codec_name || null) : null,
   };
+}
+
+// 90 度・270 度の回転か（ffprobe の side_data_list の rotation。古い入れ物は tags.rotate）
+function quarterTurn(v) {
+  var r = null;
+  (v.side_data_list || []).forEach(function (d) { if (d && d.rotation !== undefined && r === null) r = Number(d.rotation); });
+  if (r === null && v.tags && v.tags.rotate !== undefined) r = Number(v.tags.rotate);
+  if (!isFinite(r)) return false;
+  return Math.abs(Math.round(r)) % 180 === 90;
+}
+
+// ffprobe の sample_aspect_ratio（"32:27" など）を数に。無い・"0:1"・"N/A"・ほぼ 1（丸めの差）は 1（正方形）
+var SAR_TOLERANCE = 0.01;
+function parseSar(v) {
+  var m = /^(\d+):(\d+)$/.exec(String(v || ''));
+  if (!m) return 1;
+  var n = Number(m[1]);
+  var d = Number(m[2]);
+  if (!(n > 0) || !(d > 0)) return 1;
+  var r = n / d;
+  return Math.abs(r - 1) <= SAR_TOLERANCE ? 1 : r;
 }
 
 // 映像のパケットを数える ffprobe の引数（デコードしない。入れ物を最後まで読む）
@@ -484,12 +517,27 @@ function inputArgs(path, info, firstFrame) {
 
 // Native に渡すコマの大きさ。元の高さが出力の高さの上限より低ければそのまま。
 // 上限以上（解像度は高いが画質が粗い動画）は断らず、上限の半分の高さに縮めてから通す（出力は上限の高さ）。
-// 元の大きさのまま通すと、モデルの時間は画素の数に比例するので 1080p で約 4 倍かかる。粗い動画は細かさが少なく、縮めても失うものは少ない
+// 元の大きさのまま通すと、モデルの時間は画素の数に比例するので 1080p で約 4 倍かかる。粗い動画は細かさが少なく、縮めても失うものは少ない。
+// 画素が正方形でない動画は、表示上の幅（displayWidth）に直してから通す（resized）。Native は正方形の画素として拡大するので、
+// 保存上の幅のまま通すと出来上がりの比率が崩れる（720x480・16:9 が 1080x720 = 3:2 になった。T370）
+// 上限（720p など）は短い辺に当てる。横長は高さ、縦向き（スマホの動画など）は幅（720p の縦向きは 720x1280。T370）
 function inputSize(info, cfg) {
-  if (info.height < cfg.maxHeight) return { width: info.width, height: info.height, shrunk: false };
-  var h = even(cfg.maxHeight / 2);
-  return { width: even(info.width * h / info.height), height: h, shrunk: true };
+  var w = info.displayWidth || info.width;
+  var h = info.height;
+  var resized = w !== info.width;
+  if (Math.min(w, h) < cfg.maxHeight) return { width: w, height: h, shrunk: false, resized: resized };
+  var s = even(cfg.maxHeight / 2);
+  if (h > w) return { width: s, height: even(h * s / w), shrunk: true, resized: resized };
+  return { width: even(w * s / h), height: s, shrunk: true, resized: resized };
 }
+
+// Native に渡す出力の高さの上限。Native は高さで上限を決めるので、縦向きは短い辺（幅）が上限になる高さに直して渡す
+function outHeightCap(input, cfg) {
+  return input.height > input.width ? even(cfg.maxHeight * input.height / input.width) : cfg.maxHeight;
+}
+
+// 大きさを変えて Native に渡すか（縮める・画素を正方形にする）
+function inputScaled(input) { return !!input && (input.shrunk || input.resized); }
 
 function even(v) {
   return Math.max(2, Math.round(v / 2) * 2);
@@ -505,8 +553,9 @@ function decodeArgs(path, info, seg, pipeIn, input) {
   var args = ['-y', '-hide_banner', '-v', 'error'].concat(inputArgs(path, info, first));
   args.push('-map', '0:v:0', '-an', '-sn', '-dn');
   var vf = videoFilters(info, first);
-  // 縮めるのは最後（インターレースの解除と VFR のコマの格子は元の大きさで）。縮めるときは area がいちばん崩れが少ない
-  if (input && input.shrunk) vf.push('scale=' + input.width + ':' + input.height + ':flags=area');
+  // 大きさを変えるのは最後（インターレースの解除と VFR のコマの格子は元の大きさで）。縮めるときは area がいちばん崩れが少ない。
+  // 画素を正方形にするだけ（横に引き伸ばす）なら lanczos
+  if (inputScaled(input)) vf.push('scale=' + input.width + ':' + input.height + ':flags=' + (input.shrunk ? 'area' : 'lanczos'));
   if (vf.length > 0) args.push('-vf', vf.join(','));
   // passthrough: 半コマ手前に飛ぶと最初のコマの時刻が 0 にならず、rawvideo の既定（CFR に詰める）は頭に同じコマを足す。
   // Native は届いた順に数えるので、それで 1 コマずれる（テスト版で区間 2 つめ以降が 1 コマ遅れた）
@@ -1169,7 +1218,7 @@ function startSegment(st, seg, key, outPath) {
     skipHead: seg.skipHead,
     skipTail: seg.skipTail,
     upscale: { models: p.cfg.upscale.models, weights: p.cfg.upscale.weights },
-    maxHeight: p.cfg.maxHeight,
+    maxHeight: outHeightCap(prepInput(p), p.cfg),
     interpolate: p.factor > 1 ? { model: p.cfg.interpolate.model, factor: p.factor } : null,
     provider: providerSetting(),
   });
@@ -1358,7 +1407,7 @@ function startSegments(st) {
   // 元のファイルの大きさと更新日時（src）も入れる: 一時停止・失敗のあいだに元が差し替わったら、古い中身の区間と
   // 新しい中身の区間を混ぜてつながない。設定のハッシュ（set）も入れる: 同じ名前のファイルは同じ設定で作ったものだけ使う
   var srcSig = mediaSig(st.mediaId);
-  var sig = JSON.stringify({ set: settingsHash(p.cfg), src: srcSig, frames: p.info.frames, w: p.info.width, h: p.info.height, in: prepInput(p).shrunk ? [prepInput(p).width, prepInput(p).height] : undefined, segSec: segSec, segs: st.segs.length, upscale: p.cfg.upscale, maxHeight: p.cfg.maxHeight, factor: p.factor, interpolate: p.factor > 1 ? p.cfg.interpolate.model : null });
+  var sig = JSON.stringify({ set: settingsHash(p.cfg), src: srcSig, frames: p.info.frames, w: p.info.width, h: p.info.height, in: inputScaled(prepInput(p)) ? [prepInput(p).width, prepInput(p).height] : undefined, segSec: segSec, segs: st.segs.length, upscale: p.cfg.upscale, maxHeight: p.cfg.maxHeight, cap: outHeightCap(prepInput(p), p.cfg) !== p.cfg.maxHeight ? outHeightCap(prepInput(p), p.cfg) : undefined, factor: p.factor, interpolate: p.factor > 1 ? p.cfg.interpolate.model : null });
   var reuseOut = false;
   updateItem(st.mediaId, function (it) {
     if (it.planSig !== sig) {

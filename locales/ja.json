@@ -183,7 +183,7 @@
   "videoEnhance.side.none": "なし",
   "videoEnhance.side.weight": "割合: {a} {pa}% / {b} {pb}%",
   "videoEnhance.side.notDownloaded": "未取得（最初に使うときに取ってきます）",
-  "videoEnhance.side.maxHeight": "出力の高さの上限",
+  "videoEnhance.side.maxHeight": "出力の解像度の上限（短い辺）",
   "videoEnhance.side.interp": "フレーム補間",
   "videoEnhance.side.interpOff": "しない",
   "videoEnhance.side.interpFactor": "×{factor}",
