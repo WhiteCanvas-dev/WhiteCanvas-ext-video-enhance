@@ -223,3 +223,17 @@
 /* 全画面が使えないとき（窓にフォーカスが無いなど）は、ページの中いっぱいに広げる */
 .ve-overlay:has(.ve-compare--max) { padding: 0; }
 .ve-compare--max { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 10; }
+
+/* 出力の画質: 段の選択肢と数値の欄を横に並べる（T368） */
+.ve-quality {
+  display: flex;
+  gap: 6px;
+}
+.ve-quality select {
+  flex: 1;
+  min-width: 0;
+}
+.ve-quality .ve-quality__num {
+  width: 64px;
+  flex: none;
+}

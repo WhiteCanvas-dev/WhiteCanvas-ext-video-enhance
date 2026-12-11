@@ -16,6 +16,28 @@
   // 見比べの 2 本のずれがこれを超えたら、従う側を合わせ直す（小さいずれまで直すと音が途切れる）
   var DRIFT_SEC = 0.08;
   var MAX_HEIGHTS = [720, 1080, 1440, 2160];
+  // 出力の画質（NVENC の CQ。plugins/main.js の QUALITY_MIN / MAX と同じ範囲）。選択肢は名前の付いた 4 段で、数値も打てる。
+  // 画質の無い設定は前の版の列の項目で、19 で作っていた
+  var QUALITY_MIN = 1;
+  var QUALITY_MAX = 51;
+  var QUALITY_STEPS = [{ q: 19, key: 'best' }, { q: 23, key: 'high' }, { q: 26, key: 'standard' }, { q: 28, key: 'small' }];
+  function qualityOf(s) { var q = s && s.quality; return typeof q === 'number' && q >= QUALITY_MIN && q <= QUALITY_MAX ? q : 19; }
+  // 選択肢は、数値が名前の付いた段に当たればその段・当たらなければ「数値で指定」
+  function renderQuality(q) {
+    var hit = QUALITY_STEPS.some(function (st) { return st.q === q; });
+    $('ve-set-quality').innerHTML = QUALITY_STEPS.map(function (st) {
+      return '<option value="' + st.q + '"' + (st.q === q ? ' selected' : '') + '>' + esc(t('videoEnhance.side.qualityStep.' + st.key, { q: st.q })) + '</option>';
+    }).join('') + '<option value=""' + (hit ? '' : ' selected') + '>' + esc(t('videoEnhance.side.qualityCustom')) + '</option>';
+    $('ve-set-quality-num').value = String(q);
+  }
+  // 打った値は 1〜51 の整数に丸めて欄にも戻す
+  function clampQuality(v) {
+    var n = Math.round(Number(v));
+    if (!isFinite(n)) n = 23;
+    n = Math.max(QUALITY_MIN, Math.min(QUALITY_MAX, n));
+    $('ve-set-quality-num').value = String(n);
+    return n;
+  }
   var FACTORS = [2, 3, 4];
   var PROVIDERS = ['auto', 'directml', 'tensorrt'];
   var STATE_ORDER = { running: 0, waiting: 1, added: 2, paused: 3, error: 4, done: 5 };
@@ -122,7 +144,7 @@
       ? ms.map(function (id, i) { return modelName(id) + ' ' + Math.round((Number(s.upscale.weights[i]) || 0) * 100) + '%'; }).join(' + ')
       : modelName(ms[0]);
     var it = s.interpolate;
-    return [ups, s.maxHeight + 'p', it ? t('videoEnhance.summary.interp', { factor: it.factor, fps: it.maxFps }) : t('videoEnhance.summary.noInterp')].join(t('videoEnhance.summary.sep'));
+    return [ups, s.maxHeight + 'p', it ? t('videoEnhance.summary.interp', { factor: it.factor, fps: it.maxFps }) : t('videoEnhance.summary.noInterp'), t('videoEnhance.summary.quality', { q: qualityOf(s) })].join(t('videoEnhance.summary.sep'));
   }
   function currentSummary() { return state.current ? summaryOf(state.current.settings) : ''; }
 
@@ -667,7 +689,7 @@
 
   // 出来上がりに効く値だけを比べる（プリセットの名前などは見ない）
   function sameSettings(a, b) {
-    var pick = function (s) { return JSON.stringify([s.upscale, s.maxHeight, s.interpolate || null]); };
+    var pick = function (s) { return JSON.stringify([s.upscale, s.maxHeight, s.interpolate || null, qualityOf(s)]); };
     return !!a && !!b && pick(a) === pick(b);
   }
 
@@ -723,6 +745,7 @@
     keepUnknown($('ve-set-imodel'), it ? it.model : '');
     $('ve-set-maxfps').value = String(it ? it.maxFps : 60);
     $('ve-set-interp-box').hidden = !it;
+    renderQuality(qualityOf(s));
     $('ve-set-provider').innerHTML = PROVIDERS.map(function (p) {
       return '<option value="' + p + '"' + (p === state.current.provider ? ' selected' : '') + '>' + esc(t('videoEnhance.settings.provider.options.' + p)) + '</option>';
     }).join('');
@@ -742,6 +765,7 @@
     out.maxHeight = Number($('ve-set-maxh').value);
     var f = Number($('ve-set-interp').value);
     out.interpolate = f > 0 ? { model: $('ve-set-imodel').value, factor: f, maxFps: clampFps($('ve-set-maxfps').value) } : null;
+    out.quality = clampQuality($('ve-set-quality-num').value);
     return out;
   }
 
@@ -796,7 +820,7 @@
   async function applyPreset(id) {
     var p = findPreset(id);
     if (!p) { renderPresetSelect(); return; }
-    await saveSettings({ settings: { upscale: p.upscale, maxHeight: p.maxHeight, interpolate: p.interpolate || null } });
+    await saveSettings({ settings: { upscale: p.upscale, maxHeight: p.maxHeight, interpolate: p.interpolate || null, quality: qualityOf(p) } });
     renderSettings();
   }
 
@@ -815,7 +839,7 @@
     var err = $('ve-preset-error');
     if (!name) { err.textContent = t('videoEnhance.presetDialog.needName'); err.hidden = false; return; }
     var s = state.current.settings;
-    var preset = { id: 'u' + Date.now().toString(36), name: name, upscale: s.upscale, maxHeight: s.maxHeight, interpolate: s.interpolate || null, builtin: false };
+    var preset = { id: 'u' + Date.now().toString(36), name: name, upscale: s.upscale, maxHeight: s.maxHeight, interpolate: s.interpolate || null, quality: qualityOf(s), builtin: false };
     try {
       await wcPage.call('videoEnhance.presets.save', { preset: preset });
       closePresetDialog();
@@ -1143,6 +1167,15 @@
     $('ve-set-interp').addEventListener('change', function () { $('ve-set-interp-box').hidden = Number($('ve-set-interp').value) === 0; saveFromForm(); });
     $('ve-set-imodel').addEventListener('change', saveFromForm);
     $('ve-set-maxfps').addEventListener('change', saveFromForm);
+    // 段を選ぶと数値の欄に入れて保存。「数値で指定」を選んだら数値の欄へ移るだけ（今の数値のまま）
+    $('ve-set-quality').addEventListener('change', function () {
+      var v = $('ve-set-quality').value;
+      if (v === '') { $('ve-set-quality-num').focus(); $('ve-set-quality-num').select(); return; }
+      $('ve-set-quality-num').value = v;
+      saveFromForm();
+    });
+    // 打った数値が段に当たれば、選択肢もその段に合わせる
+    $('ve-set-quality-num').addEventListener('change', function () { renderQuality(clampQuality($('ve-set-quality-num').value)); saveFromForm(); });
     $('ve-set-provider').addEventListener('change', function () { saveSettings({ provider: $('ve-set-provider').value }); });
     $('ve-avail-download').addEventListener('click', async function () {
       try {

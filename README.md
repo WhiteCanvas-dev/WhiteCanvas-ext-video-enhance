@@ -6,7 +6,7 @@ Makes a sharper copy of a video with AI: upscaling and denoising for anime and l
 
 ## How to use
 
-1. Open "AI Video Enhance" from the icon panel and choose how to enhance under "Current settings" on the left (upscale model, max output height, frame interpolation, engine). Changes are saved right away. Combinations you use often can be loaded from "Preset" (see "Current settings and presets" below).
+1. Open "AI Video Enhance" from the icon panel and choose how to enhance under "Current settings" on the left (upscale model, max output height, frame interpolation, output quality, engine). Changes are saved right away. Combinations you use often can be loaded from "Preset" (see "Current settings and presets" below).
 2. Right-click one or more videos and choose "Send to AI Video Enhance". They are added to the queue as "Not started" with the current settings without asking, and a notification shows how many were added (videos already in the queue as not started, waiting, running or paused are skipped). Sending alone does not start processing.
 3. The right side of the page is the queue. Each row shows the settings it will be made with (e.g. "Real-ESRGAN animevideov3 · 1080p · no interpolation"), progress and estimated time left. Click rows to check them (Shift for a range), then use the buttons at the top to start / pause / resume / redo with current settings / remove.
 4. "Start" turns the selected items that have not started into "Waiting" and puts them at the end of the waiting line. They are processed one at a time in the background, in that order. You can press it while another item is running (they follow it). For paused items it is the same as resume; failed items are redone from the segments that were kept. "10-second preview" works for items that have not started, too.
@@ -40,14 +40,15 @@ The "Current settings" fields on the left:
 - **Blend with** — choose a model with the same scale to blend the two outputs by ratio (slider)
 - **Max output height** — 720 / 1080 / 1440 / 2160. Videos already at least this tall are shrunk to half this height first, then enhanced back up to it (for high-resolution but rough sources; about a quarter of the time of running the model at full size). The list shows each source’s resolution, frame rate, codecs, length and bit rate
 - **Frame interpolation** — off / ×2 / ×3 / ×4 and max fps (if the factor would exceed max fps, a lower factor is used)
+- **Output quality (CQ)** — choose Best (19) / High (23, default) / Standard (26) / Small (28), or type a number from 1 to 51. Lower numbers look better. The result is an H.264 MP4; higher quality makes larger files. At 1080p, High is about 60% of the size of Best, Standard about 45% and Small about 35% (interpolation makes each about 1.7 times larger). High looks almost the same as Best. Items queued by an earlier version are still made at Best
 - **Engine** — Auto / DirectML / TensorRT (the same setting as "Engine" under Settings → Extensions; takes effect after restarting the app). Below it, the page shows whether the chosen engine can be used on this PC (for Auto, which one it will actually use and why) and a download button when something is needed
 
 Built-in presets:
 
-| Preset | Upscaling | Max height | Frame interpolation |
-|---|---|---|---|
-| Anime | realesr-animevideov3 | 1080p | Off |
-| Live action | realesr-general-x4v3 | 1080p | 2x, up to 60 fps |
+| Preset | Upscaling | Max height | Frame interpolation | Quality |
+|---|---|---|---|---|
+| Anime | realesr-animevideov3 | 1080p | Off | 23 |
+| Live action | realesr-general-x4v3 | 1080p | 2x, up to 60 fps | 23 |
 
 Choosing a preset copies it into the current settings. "Save current settings…" saves them as your own preset under a name, and your presets can be removed with "Delete" (the built-in Anime and Live action presets cannot). Queue items keep a copy of the settings they were queued with, so deleting a preset does not affect them.
 

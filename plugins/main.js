@@ -19,6 +19,14 @@ var FACTORS = [2, 3, 4];
 var MAX_FPS_LIMIT = 360;
 // 重みの合計は浮動小数の足し算なので、ぴったり 1 にならない（0.1 + 0.2 など）
 var WEIGHT_EPSILON = 1e-6;
+// 出力の画質（NVENC の CQ。小さいほどきれいで大きい）。1〜51 の整数（NVENC の CQ の範囲。0 は「自動」の意味なので使わない）。
+// 画面は 19 = 最高・23 = 高・26 = 標準・28 = 小さめ を並べ、数値も打てる。1080p で 19 に対して 23 が約 6 割・26 が約 4 割・
+// 28 が約 3 割の大きさ（T368 で見比べた。23 で見た目の違いはほぼ分からない）
+var QUALITY_MIN = 1;
+var QUALITY_MAX = 51;
+var DEFAULT_QUALITY = 23;
+// T368 より前は 19 で固定だった。quality を持たない列の項目（作りかけ）は 19 のまま続きから作る（ハッシュも変えない）
+var LEGACY_QUALITY = 19;
 // これらの状態のものは、同じ動画をもう一度積まない（終わった・失敗したものは積み直せる）
 var ACTIVE_STATES = ['added', 'waiting', 'running', 'paused'];
 // 「開始」で待ちに回せる状態（未開始・一時停止・失敗。失敗は残した区間から作り直す）
@@ -34,6 +42,7 @@ function defaultPresets() {
       upscale: { models: ['realesr-animevideov3'], weights: [1] },
       maxHeight: 1080,
       interpolate: null,
+      quality: DEFAULT_QUALITY,
       builtin: true,
     },
     {
@@ -44,10 +53,13 @@ function defaultPresets() {
       upscale: { models: ['realesr-general-x4v3'], weights: [1] },
       maxHeight: 1080,
       interpolate: { model: 'rife-v4', factor: 2, maxFps: 60 },
+      quality: DEFAULT_QUALITY,
       builtin: true,
     },
   ];
 }
+
+function isQuality(v) { return typeof v === 'number' && Number.isInteger(v) && v >= QUALITY_MIN && v <= QUALITY_MAX; }
 
 function isNonEmptyString(v) { return typeof v === 'string' && v.length > 0; }
 
@@ -77,24 +89,36 @@ function validatePreset(p) {
     if (FACTORS.indexOf(it.factor) < 0) return { ok: false, error: 'interpolate.factor must be one of ' + FACTORS.join(', ') };
     if (typeof it.maxFps !== 'number' || !isFinite(it.maxFps) || it.maxFps < 1 || it.maxFps > MAX_FPS_LIMIT) return { ok: false, error: 'interpolate.maxFps must be between 1 and ' + MAX_FPS_LIMIT };
   }
+  // 無いのは前の版で保存したもの（読む側が補う）
+  if (p.quality !== undefined && !isQuality(p.quality)) return { ok: false, error: 'quality must be an integer between ' + QUALITY_MIN + ' and ' + QUALITY_MAX };
   return { ok: true };
 }
 
 // ── 設定（純粋な関数）────────────────────────────────────────────────
-// 設定 = プリセットから id・名前を外したもの { upscale: { models, weights }, maxHeight, interpolate }。
-// 画面の「今の設定」も、列の項目が持つ写しもこの形
+// 設定 = プリセットから id・名前を外したもの { upscale: { models, weights }, maxHeight, interpolate, quality }。
+// 画面の「今の設定」も、列の項目が持つ写しもこの形。quality が無いもの（前の版の列の項目）は 19 で作っていたので 19
 function settingsOf(p) {
   var it = p && p.interpolate;
   return {
     upscale: { models: p.upscale.models.slice(), weights: p.upscale.weights.slice() },
     maxHeight: p.maxHeight,
     interpolate: it ? { model: it.model, factor: it.factor, maxFps: it.maxFps } : null,
+    quality: isQuality(p.quality) ? p.quality : LEGACY_QUALITY,
   };
+}
+
+// 「今の設定」とプリセットは、これから作るものの設定。前の版で保存した（quality が無い）ものは既定の画質にする
+// （列の項目と違って作りかけのファイルが無いので 19 を守る理由が無い。T368 でユーザーが既定を 23 に決めた）
+function withDefaultQuality(p) {
+  if (!p || p.quality !== undefined) return p;
+  var c = JSON.parse(JSON.stringify(p));
+  c.quality = DEFAULT_QUALITY;
+  return c;
 }
 
 function validateSettings(s) {
   if (!s || typeof s !== 'object') return { ok: false, error: 'settings must be an object' };
-  return validatePreset({ id: 'settings', name: 'settings', upscale: s.upscale, maxHeight: s.maxHeight, interpolate: s.interpolate });
+  return validatePreset({ id: 'settings', name: 'settings', upscale: s.upscale, maxHeight: s.maxHeight, interpolate: s.interpolate, quality: s.quality });
 }
 
 function defaultSettings() { return settingsOf(defaultPresets()[0]); }
@@ -104,7 +128,10 @@ function defaultSettings() { return settingsOf(defaultPresets()[0]); }
 function settingsHash(s) {
   var c = settingsOf(s);
   var it = c.interpolate;
-  var text = JSON.stringify([c.upscale.models, c.upscale.weights, c.maxHeight, it ? [it.model, it.factor, it.maxFps] : null]);
+  var parts = [c.upscale.models, c.upscale.weights, c.maxHeight, it ? [it.model, it.factor, it.maxFps] : null];
+  // 19 のときは足さない（T368 より前に作った区間・出来上がりのファイル名を変えず、続きから使えるように）
+  if (c.quality !== LEGACY_QUALITY) parts.push(c.quality);
+  var text = JSON.stringify(parts);
   var h = 0x811c9dc5;
   for (var i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -129,6 +156,7 @@ function settingsSummary(s, models, tr) {
   parts.push(s.interpolate
     ? tr('videoEnhance.summary.interp', { factor: s.interpolate.factor, fps: s.interpolate.maxFps })
     : tr('videoEnhance.summary.noInterp'));
+  parts.push(tr('videoEnhance.summary.quality', { q: isQuality(s.quality) ? s.quality : LEGACY_QUALITY }));
   // 区切りは言語ごと（日本語は「・」。英語の画面に全角の記号を混ぜない）
   return parts.join(tr('videoEnhance.summary.sep'));
 }
@@ -487,11 +515,18 @@ function decodeArgs(path, info, seg, pipeIn, input) {
 }
 
 // エンコーダーごとの画質の引数（video-convert の「最高画質」と同じ値。高画質化したものを粗く詰めると台無しなので固定）
-function encoderArgs(name) {
-  if (name === 'h264_nvenc') return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p'];
-  if (name === 'h264_amf') return ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', '18', '-qp_p', '18', '-qp_b', '18', '-pix_fmt', 'nv12'];
+// quality は出力の画質（NVENC の CQ）。省くと 19（見比べ用の元・お試しの元は最高画質で作る）。
+// AMF の QP は CQ より 1 小さい値（19 のとき 18 にしていた）。Media Foundation の quality（0〜100・大きいほどきれい）は
+// 19 で 90 にしていたので、CQ が 1 上がるごとに 2.5 ずつ下げる（0〜100 に収める）。AMF・Media Foundation は CQ と同じ大きさになるかを測っていない
+function encoderArgs(name, quality) {
+  var q = isQuality(quality) ? quality : LEGACY_QUALITY;
+  if (name === 'h264_nvenc') return ['-c:v', 'h264_nvenc', '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', String(q), '-b:v', '0', '-pix_fmt', 'yuv420p'];
+  if (name === 'h264_amf') {
+    var qp = String(q - 1);
+    return ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', qp, '-qp_p', qp, '-qp_b', qp, '-pix_fmt', 'nv12'];
+  }
   // Media Foundation は nv12 しか受けない環境がある（video-convert と同じ）。nv12 も 4:2:0 なので出来上がりは yuv420p と同じ
-  var mf = ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', '90', '-pix_fmt', 'nv12'];
+  var mf = ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', String(Math.max(0, Math.min(100, Math.round(90 - (q - LEGACY_QUALITY) * 2.5)))), '-pix_fmt', 'nv12'];
   if (name === 'h264_mf_hw') mf.push('-hw_encoding', '1');
   return mf;
 }
@@ -502,10 +537,10 @@ function scaledRate(rate, factor) {
   return m ? (Number(m[1]) * factor) + '/' + m[2] : null;
 }
 
-function encodeArgs(seg, out, encoder, pipeOut, outPath) {
+function encodeArgs(seg, out, encoder, pipeOut, outPath, quality) {
   return ['-y', '-hide_banner', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
     '-s', out.outWidth + 'x' + out.outHeight, '-r', out.rate || String(out.outFps), '-i', pipeOut]
-    .concat(encoderArgs(encoder))
+    .concat(encoderArgs(encoder, quality))
     .concat(['-an', '-movflags', '+faststart', outPath]);
 }
 
@@ -615,7 +650,7 @@ function builtinIds() { return defaultPresets().map(function (p) { return p.id; 
 // 保存してあるのは「利用者が足した分」と「直した既定の分」だけ。既定そのものは持たない（版が上がって既定が変わったら追従できる）
 function savedPresets() {
   var v = load('presets_v1', []);
-  return Array.isArray(v) ? v : [];
+  return Array.isArray(v) ? v.map(withDefaultQuality) : [];
 }
 
 function listPresets() {
@@ -671,7 +706,7 @@ app.ext.provide('videoEnhance.presets.remove', function (params) {
 
 // ── 今の設定（画面の左の欄。右クリックの「AI 高画質化に送る」はこれで積む）──────────────
 function loadCurrent() {
-  var v = load('current_v1', null);
+  var v = withDefaultQuality(load('current_v1', null));
   return v && validateSettings(v).ok ? settingsOf(v) : defaultSettings();
 }
 
@@ -692,7 +727,7 @@ app.ext.provide('videoEnhance.settings.save', function (params) {
   if (p.settings !== undefined) {
     var v = validateSettings(p.settings);
     if (!v.ok) throw new Error(v.error);
-    save('current_v1', settingsOf(p.settings));
+    save('current_v1', settingsOf(withDefaultQuality(p.settings)));
   }
   if (p.provider !== undefined) {
     if (PROVIDERS.indexOf(p.provider) < 0) throw new Error('invalid provider: ' + p.provider);
@@ -1143,7 +1178,7 @@ function startSegment(st, seg, key, outPath) {
   var segTag = st.owner === 'preview' ? 'pv' : seg.index;
   var enc;
   try {
-    enc = app.ffmpeg.start(encodeArgs(seg, out, p.encoder, r.pipeOut, outPath),
+    enc = app.ffmpeg.start(encodeArgs(seg, out, p.encoder, r.pipeOut, outPath, p.cfg.quality),
       { durationMs: Math.round(core / p.info.fps * 1000), meta: { mediaId: st.mediaId, seg: segTag, role: 'encode' } });
   } catch (e) {
     try { nativeCall('segment/cancel', { key: key }); } catch (e2) { /* 取り消せなくても Native は 120 秒でつなぐのをやめる */ }

@@ -5,7 +5,7 @@
   "description": "動画を AI で高画質にしたコピーを作ります。アニメ・実写向けの拡大とノイズ除去、フレーム補間に対応します。元のファイルは変えません。",
   "descriptionKey": "videoEnhance.manifest.description",
   "author": "WhiteCanvas Dev",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minAppVersion": "0.1.0",
   "type": "plugin",
   "runtime": "hybrid",
